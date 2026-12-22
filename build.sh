@@ -4,11 +4,15 @@ cd "$(dirname "$0")"
 
 APP_NAME=scli
 VERSION=$(tr -d '\r\n' < Version)
-REPOSITORY=${SCLI_REPOSITORY:-$(git remote get-url origin 2>/dev/null || true)}
-REPOSITORY=$(printf '%s' "$REPOSITORY" | sed -E 's#^https?://github.com/##; s#^git@github.com:##; s#\.git$##; s#/$##')
-[ -z "$REPOSITORY" ] && REPOSITORY="unknown"
+[ -n "${SCLI_VERSION:-}" ] && VERSION="$SCLI_VERSION"
+[ -n "${VERSION_OVERRIDE:-}" ] && [ -z "${SCLI_VERSION:-}" ] && VERSION="$VERSION_OVERRIDE"
 
-if [ -n "${VERSION_OVERRIDE:-}" ]; then VERSION="$VERSION_OVERRIDE"; fi
+REPOSITORY=${SCLI_REPOSITORY_URL:-${SCLI_REPOSITORY:-$(git remote get-url origin 2>/dev/null || true)}}
+if [ -n "$REPOSITORY" ]; then
+  REPOSITORY=$(printf '%s' "$REPOSITORY" | sed -E 's#^git@github\.com:#https://github\.com/#; s#^http://github\.com/#https://github\.com/#; s#\.git$##; s#/$##')
+else
+  REPOSITORY="https://github.com/ngkyann/scli"
+fi
 
 go mod tidy
 go test ./...

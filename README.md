@@ -1,50 +1,102 @@
-# SCLI — Shortcut CLI
+# SCLI
 
-> Định nghĩa một lần. Chạy mọi nơi.
-SCLI biến chuỗi lệnh shell dài thành shortcut ngắn. Ví dụ, thay vì gõ lại lệnh build nhiều phần, chỉ cần gọi `scli fb`.
+**Định nghĩa một lần. Chạy mọi nơi.**
 
-## Tải về và dùng
+SCLI biến các chuỗi lệnh shell dài thành shortcut ngắn, giúp chạy tác vụ lặp lại nhất quán trên Windows, macOS và Linux.
 
-Mỗi bản phát hành chỉ cần binary theo hệ điều hành và `public.toml`. Repository GitHub được nhúng trực tiếp vào binary khi GitHub Actions build release; người dùng không cần tải thêm file cấu hình repository. Giải nén vào cùng một thư mục, thêm thư mục đó vào `PATH`, mở terminal mới và chạy:
+[Repository](https://github.com/ngkyann/scli) · [GitHub Releases](https://github.com/ngkyann/scli/releases)
 
-```sh
-scli version
-scli help
-scli hello 
+## Tính năng
+
+- Chạy shortcut với cú pháp ngắn gọn.
+- Hỗ trợ Public shortcuts dùng chung và Private shortcuts theo từng project.
+- Placeholder bắt buộc và placeholder có giá trị mặc định.
+- Nhập số hoặc chuỗi có kiểu rõ ràng.
+- Tự phát hiện hoặc cho phép ghi đè shell khi chạy lệnh.
+- Ghi log cho public/private shortcut.
+- Cập nhật binary trực tiếp từ GitHub Releases.
+- Build cross-platform cho Windows, Linux và macOS.
+
+## Cài đặt
+
+Tải binary phù hợp cùng file `public.toml` từ [GitHub Releases](https://github.com/ngkyann/scli/releases), sau đó giải nén vào một thư mục trong `PATH`.
+
+### Windows
+
+CMD:
+
+```bat
+scli.exe version
 ```
 
-Trên Windows, nếu chưa thêm vào `PATH`, mở CMD/PowerShell tại thư mục giải nén và chạy `scli.exe version` trong CMD hoặc `.\scli.exe version` trong PowerShell.
+PowerShell:
 
-SCLI không tự cài công cụ mà shortcut gọi đến (Git, Flutter, Go...).
+```powershell
+.\scli.exe version
+```
 
-## Phiên bản và cập nhật
+Nếu chưa thêm thư mục chứa SCLI vào `PATH`, chạy trực tiếp bằng đường dẫn tuyệt đối hoặc mở terminal tại thư mục giải nén.
 
-- File `Version` (không có đuôi) là nguồn phiên bản duy nhất. Chỉ cần sửa nội dung file này, ví dụ `0.2.1`, trước khi phát hành. GitHub Actions đối chiếu tag Git với file này và nhúng version vào binary.
-- `scli update` gọi GitHub Releases API, tải asset phù hợp hệ điều hành/kiến trúc và thay binary hiện tại. Windows dùng script phụ để thay file sau khi tiến trình SCLI kết thúc.
-- Khi build thủ công từ Git repository, script tự lấy GitHub repository từ `git remote origin`. Có thể ghi đè bằng biến môi trường `SCLI_REPOSITORY=owner/repo`.
-- Release cần có asset đúng tên: `scli-windows-amd64.exe`, `scli-linux-amd64`, `scli-darwin-amd64`, `scli-darwin-arm64`.
-
-Quy trình phát hành:
-
-1. Sửa file `Version`.
-2. Tạo tag trùng version, ví dụ `v0.2.1`, rồi push tag lên GitHub. Workflow `.github/workflows/release.yml` tự build và tạo GitHub Release kèm đủ binary.
-
-## Shortcut cơ bản
+### macOS và Linux
 
 ```sh
+chmod +x scli-linux-amd64
+./scli-linux-amd64 version
+```
+
+Có thể đổi tên binary thành `scli` và thêm thư mục chứa binary vào `PATH`.
+
+SCLI không tự cài đặt các công cụ được shortcut gọi tới, ví dụ Git, Flutter hoặc Go.
+
+## Bắt đầu nhanh
+
+```sh
+scli hello
+
 scli add gs='git status'
 scli gs
+
 scli add gc='git add -A && git commit -m "{msg}"'
 scli gc msg="fix bug"
-scli gc -t msg="fix bug"   # thay placeholder và in, không chạy
+
+scli add gp='git push origin {branch=main}'
+scli gp
+scli gp branch=feature-x
 ```
 
-## Public và Private
+## Cú pháp
 
-- Public: `public.toml` cạnh binary; mặc định cho `add`, `set`, `edit`, `rn`, `rm`.
-- Private: `.scli/private.toml` trong project; tạo bằng `scli init`.
-- Khi chạy shortcut không chỉ định phạm vi, SCLI tìm Private từ thư mục hiện tại đi ngược lên; nếu không có key thì tìm Public.
-- Private cùng tên sẽ override Public.
+```text
+scli [--public|--private] <lệnh> [flag] [tham số]
+```
+
+Phạm vi đặt ngay sau `scli`:
+
+| Cờ                           | Phạm vi     |
+| ---------------------------- | ----------- |
+| `-g`, `--public`, `--global` | Chỉ Public  |
+| `-p`, `--private`            | Chỉ Private |
+
+Nếu không chọn phạm vi, SCLI tìm Private trước rồi tìm Public.
+
+## Quản lý shortcut
+
+| Lệnh                | Ý nghĩa                                       |
+| ------------------- | --------------------------------------------- |
+| `scli version`      | Hiển thị phiên bản                            |
+| `scli update`       | Kiểm tra và cập nhật từ GitHub Releases       |
+| `scli uninstall`    | Gỡ SCLI sau khi xác nhận                      |
+| `scli help`         | Hiển thị hướng dẫn                            |
+| `scli init`         | Tạo `.scli/private.toml` tại project hiện tại |
+| `scli add k=v`      | Thêm shortcut, báo lỗi nếu key đã tồn tại     |
+| `scli set k=v`      | Ghi đè shortcut sau khi xác nhận              |
+| `scli edit <key>`   | Sửa shortcut tương tác                        |
+| `scli rn old = new` | Đổi tên shortcut                              |
+| `scli rm <key>`     | Xóa shortcut                                  |
+| `scli list`         | Liệt kê shortcut                              |
+| `scli list -v`      | Liệt kê key và lệnh                           |
+| `scli list -e`      | Mở file cấu hình bằng editor                  |
+| `scli log`          | Xem log                                       |
 
 ```sh
 scli init
@@ -54,98 +106,219 @@ scli -g deploy
 scli list -v
 ```
 
-## Cú pháp
+## Public và Private
 
-```text
-scli [--public|--private] <lệnh> [flag] [tham số]
+### Public
+
+Public shortcut được lưu trong `public.toml` cạnh binary.
+
+```toml
+hello = 'echo Xin chao, day la scli!'
+check = 'go test ./...'
 ```
 
-| Lệnh | Ý nghĩa |
-|---|---|
-| `scli version` | Xem phiên bản |
-| `scli update` | Cập nhật từ GitHub Releases |
-| `scli help` | Trợ giúp |
-| `scli init` | Tạo `.scli/private.toml` |
-| `scli add k=v` | Thêm key, lỗi nếu trùng |
-| `scli set k=v` | Ghi đè sau khi xác nhận |
-| `scli edit key` | Sửa một shortcut |
-| `scli rn old = new` | Đổi tên key |
-| `scli rm key` | Xóa key |
-| `scli list` | Liệt kê |
-| `scli list -v` | Xem chi tiết |
-| `scli list -e` | Mở dict bằng editor |
-| `scli log` | Xem log |
+### Private
+
+Private shortcut được lưu trong `.scli/private.toml` tại project hoặc thư mục cha gần nhất.
+
+```sh
+scli init
+scli -p add deploy='./scripts/deploy.sh production'
+```
+
+Khi key trùng nhau, Private shortcut override Public shortcut trong project đó.
 
 ## Placeholder
-
-| Cú pháp | Ý nghĩa |
-|---|---|
-| `{name}` | Bắt buộc nhập nếu không truyền từ CLI |
-| `{name=value}` | Có giá trị mặc định |
 
 ```toml
 gc = 'git add -A && git commit -m "{msg}"'
 gp = 'git push origin {branch=main}'
 ```
 
+| Cú pháp        | Hành vi                                       |
+| -------------- | --------------------------------------------- |
+| `{name}`       | Bắt buộc người dùng nhập                      |
+| `{name=value}` | Dùng giá trị mặc định khi người dùng bỏ trống |
+| `NUM(1180)`    | Ép giá trị nhập thành số                      |
+| `NUM(12.9)`    | Ép giá trị nhập thành số thập phân            |
+| `STR(text)`    | Giữ giá trị nhập dưới dạng chuỗi              |
+| `--skip`       | Bỏ prompt và dùng giá trị mặc định            |
+
 ```sh
 scli gc msg="fix bug"
 scli gp branch=feature-x
+scli gp --skip
 ```
 
-Input tương tác mặc định là chuỗi. Dùng `NUM(1180)` hoặc `NUM(12.9)` để nhập số; dùng `STR(text)` để chỉ rõ chuỗi. `--skip` bỏ qua prompt và dùng default; placeholder bắt buộc không có default sẽ gây lỗi.
+Các flag chạy shortcut:
 
-## Shell
+| Flag           | Hành vi                                       |
+| -------------- | --------------------------------------------- |
+| `-s`, `--show` | Chỉ hiển thị lệnh gốc                         |
+| `-t`, `--test` | Thay placeholder và hiển thị lệnh, không chạy |
+| `--skip`       | Dùng giá trị mặc định cho placeholder         |
 
-- Windows: Git Bash khi có `MSYSTEM`; CMD khi có biến `PROMPT`; PowerShell khi có `PSModulePath` và không nhận diện CMD.
-- Unix: `$SHELL`, fallback `/bin/sh`.
-- Override: `SCLI_SHELL=cmd`, `powershell`, `bash`, `zsh` hoặc đường dẫn shell.
+## Shell và editor
+
+SCLI tự phát hiện shell theo môi trường:
+
+- Windows: Git Bash, CMD hoặc PowerShell.
+- Unix: shell trong biến `SHELL`, mặc định `/bin/sh`.
+
+Ghi đè shell bằng biến môi trường:
+
+```powershell
+$env:SCLI_SHELL = "powershell"
+```
+
+```sh
+export SCLI_SHELL=bash
+```
+
+Giá trị được hỗ trợ: `cmd`, `powershell`, `bash`, `zsh`, `sh`, `fish` hoặc đường dẫn shell.
+
+Ghi đè editor:
+
+```powershell
+$env:SCLI_EDITOR = "code --wait"
+```
+
+```sh
+export SCLI_EDITOR="code --wait"
+```
+
+`EDITOR` vẫn được hỗ trợ làm fallback tương thích.
 
 ## Logging
 
 - Public log: `log.txt` cạnh `public.toml`.
 - Private log: `.scli/log.txt`.
-- `--test`, `--show`, `list`, `log`, `help` không ghi log.
-- Lỗi SCLI trả exit code `2`; lệnh shell thất bại trả exit code của shell.
+- `scli log -n N` hiển thị N dòng cuối.
+- `scli log -c` xóa log.
+- `scli log -e` export log.
+- `-t`, `--test`, `-s`, `--show`, `list` và `help` không ghi log.
+
+```sh
+scli log
+scli log -n 20
+scli log -c
+scli log -e
+scli log -e PATH=./scli-log.txt
+```
+
+Exit code `2` dành cho lỗi của SCLI. Khi chạy shortcut, exit code của shell được giữ nguyên.
+
+## Kiểm tra
+
+Chạy toàn bộ test:
+
+```sh
+scli check
+go test -v ./...
+```
+
+Hoặc build package:
+
+```sh
+go build ./...
+```
 
 ## Build từ source
 
-Yêu cầu Go 1.21 trở lên. Script build tự chạy `go mod tidy` để tải dependency TOML và tạo/cập nhật `go.sum` nếu cần.
+Yêu cầu Go 1.21 trở lên.
 
-Windows PowerShell:
+### Windows PowerShell
 
 ```powershell
 .\build-windows.ps1
 .\scli.exe version
 ```
 
-Windows CMD:
+### Windows CMD
 
 ```bat
 build-windows.bat
 scli.exe version
 ```
 
-macOS/Linux:
+### macOS hoặc Linux
 
 ```sh
+chmod +x build.sh
 ./build.sh
 ```
 
-Cross-build script tạo Windows amd64, Linux amd64, macOS amd64 và macOS arm64 trong `dist/`.
+Script build chạy `go mod tidy`, `go test ./...` và tạo binary cho các nền tảng:
 
-## Cấu trúc gọn
+- Windows amd64 và arm64
+- Linux amd64 và arm64
+- macOS amd64 và arm64
+
+## Biến môi trường build
+
+| Biến                  | Ý nghĩa                                         |
+| --------------------- | ----------------------------------------------- |
+| `SCLI_VERSION`        | Ghi đè phiên bản trong binary                   |
+| `SCLI_REPOSITORY_URL` | URL GitHub dùng cho tính năng cập nhật          |
+| `SCLI_REPOSITORY`     | Fallback dạng `owner/repo`                      |
+| `VERSION`             | Fallback ghi đè phiên bản cho script PowerShell |
+| `VERSION_OVERRIDE`    | Fallback ghi đè phiên bản cho `build.sh`        |
+| `SCLI_SHELL`          | Ghi đè shell khi chạy shortcut                  |
+| `SCLI_EDITOR`         | Ghi đè editor khi sửa/lấy danh sách             |
+
+Repository mặc định: `https://github.com/ngkyann/scli`
+
+## Phát hành
+
+1. Cập nhật file `Version`.
+2. Tạo tag trùng phiên bản, ví dụ `v0.2.1`.
+3. Push tag lên GitHub.
+4. GitHub Actions build, tạo checksum và publish GitHub Release.
+
+```sh
+# Ví dụ
+echo 0.2.1 > Version
+git add Version
+git commit -m "Bump version to 0.2.1"
+git tag v0.2.1
+git push origin main --tags
+```
+
+## Cấu trúc dự án
 
 ```text
 scli/
 ├── main.go
+├── main_test.go
 ├── go.mod
 ├── go.sum
 ├── Version
 ├── public.toml
+├── build.ps1
 ├── build-windows.ps1
 ├── build-windows.bat
-├── build.ps1
 ├── build.sh
-└── README.md
+├── LICENSE
+├── README.md
+└── .github/workflows/release.yml
 ```
+
+## License
+
+SCLI được phát hành theo [MIT License](LICENSE).
+
+## Gỡ cài đặt
+
+Chạy:
+
+```sh
+scli uninstall
+```
+
+SCLI sẽ hỏi xác nhận trước khi gỡ:
+
+```text
+Bạn có chắc muốn gỡ SCLI khỏi máy? (y/N):
+```
+
+Chỉ cần trả lời `y` hoặc `yes` để tiếp tục. Trên Windows, binary và public files được gỡ sau khi tiến trình SCLI thoát. Private shortcut trong các project `.scli/private.toml` không bị xóa tự động.

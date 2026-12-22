@@ -3,14 +3,17 @@ setlocal
 cd /d "%~dp0"
 
 for /f "usebackq delims=" %%V in ("Version") do set "VERSION=%%V"
+if not "%SCLI_VERSION%"=="" set "VERSION=%SCLI_VERSION%"
 
-set "REPOSITORY=%SCLI_REPOSITORY%"
+set "REPOSITORY=%SCLI_REPOSITORY_URL%"
+if "%REPOSITORY%"=="" set "REPOSITORY=%SCLI_REPOSITORY%"
 if "%REPOSITORY%"=="" for /f "delims=" %%R in ('git remote get-url origin 2^>nul') do set "REPOSITORY=%%R"
-if "%REPOSITORY%"=="" set "REPOSITORY=unknown"
+if "%REPOSITORY%"=="" set "REPOSITORY=https://github.com/ngkyann/scli"
 set "REPOSITORY=%REPOSITORY:https://github.com/=%"
 set "REPOSITORY=%REPOSITORY:git@github.com:=%"
 set "REPOSITORY=%REPOSITORY:.git=%"
 if "%REPOSITORY:~-1%"=="/" set "REPOSITORY=%REPOSITORY:~0,-1%"
+set "REPOSITORY=https://github.com/%REPOSITORY%"
 
 set CGO_ENABLED=0
 echo Resolving Go dependencies...

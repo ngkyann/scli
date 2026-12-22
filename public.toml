@@ -6,6 +6,7 @@
 
 # --- Shortcut mặc định (chạy được ngay) ---
 hello = 'echo Xin chao, day la scli!'
+check = 'go test ./...'
 
 # --- Ví dụ mẫu (bỏ dấu # để dùng) ---
 # fb = 'flutter build apk --release && flutter build windows --release'

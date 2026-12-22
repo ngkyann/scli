@@ -20,8 +20,8 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-var appVersion = "0.2.0"
-var appRepository = ""
+var appVersion = "0.1.0"
+var appRepository = "https://github.com/ngkyann/scli"
 
 // scope controls which dictionary a management command edits or a run command uses.
 type scope int
@@ -96,6 +96,8 @@ func (a *app) run(args []string) int {
 		return 0
 	case "update":
 		return a.update()
+	case "uninstall":
+		return a.uninstall(argv)
 	case "init":
 		return a.initPrivate(argv)
 	case "add":
@@ -149,14 +151,11 @@ func (a *app) pathFor(sc scope, createPrivate bool) (string, string, int) {
 		return a.publicPath(), "public", 0
 	}
 	p, ok := a.privatePath()
-	if !ok {
-		if createPrivate {
-			fmt.Fprintln(a.err, `Chưa khởi tạo private. Chạy "scli init" trước.`)
-		}
+	if !ok && createPrivate {
+		fmt.Fprintln(a.err, `Chưa khởi tạo private. Chạy "scli init" trước.`)
 		return "", "private", 2
 	}
-	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(a.err, "Thư mục .scli/ tồn tại nhưng thiếu private.toml: %s\n", p)
+	if !ok {
 		return "", "private", 2
 	}
 	return p, "private", 0
@@ -216,109 +215,17 @@ func (a *app) loadDict(path string) (map[string]string, error) {
 	return items, nil
 }
 
-// saveDict updates a TOML file line-by-line, preserving comments and key order.
-// If the file does not exist, it creates a new one. If a key is added, it appends
-// a properly quoted line. If a key is updated or removed, it edits the matching line.
 func (a *app) saveDict(path string, items map[string]string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	// Read existing content (if any)
-	var lines []string
-	if data, err := os.ReadFile(path); err == nil {
-		content := strings.TrimPrefix(string(data), "\uFEFF")
-		lines = strings.Split(content, "\n")
-		// Remove trailing empty line caused by final newline, but remember it
-		if len(lines) > 0 && lines[len(lines)-1] == "" {
-			lines = lines[:len(lines)-1]
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	f, err := os.Create(path)
+	if err != nil {
 		return err
 	}
-
-	// Map of key -> line index (first occurrence)
-	keyIndex := map[string]int{}
-	keyRELine := regexp.MustCompile(`^(\s*)([A-Za-z0-9][A-Za-z0-9_-]*)(\s*=\s*)(.*)$`)
-	for i, line := range lines {
-		trim := strings.TrimSpace(line)
-		if trim == "" || strings.HasPrefix(trim, "#") {
-			continue
-		}
-		if m := keyRELine.FindStringSubmatch(line); m != nil {
-			k := m[2]
-			if _, exists := keyIndex[k]; !exists {
-				keyIndex[k] = i
-			}
-		}
-	}
-
-	// Determine which keys are in the new map
-	desired := map[string]bool{}
-	for k := range items {
-		desired[k] = true
-	}
-
-	// 1) Update existing keys and remove deleted keys
-	newLines := make([]string, 0, len(lines))
-	for i, line := range lines {
-		trim := strings.TrimSpace(line)
-		if trim == "" || strings.HasPrefix(trim, "#") {
-			newLines = append(newLines, line)
-			continue
-		}
-		m := keyRELine.FindStringSubmatch(line)
-		if m == nil {
-			// Not a key=value line; keep as is
-			newLines = append(newLines, line)
-			continue
-		}
-		k := m[2]
-		if !desired[k] {
-			// Key was removed: skip line
-			continue
-		}
-		// Check if this is the first occurrence of this key
-		if idx, ok := keyIndex[k]; ok && idx == i {
-			// Update value while keeping prefix (indent, key, =) and trailing comment if any
-			// We preserve prefix and reconstruct value using TOML-safe quoting if needed.
-			prefix := m[1] + m[2] + m[3]
-			val := formatTomlString(items[k])
-			// Preserve inline comment? We keep it simple: strip existing trailing comment
-			// because value may have changed. (Comments on their own lines are preserved.)
-			newLines = append(newLines, prefix+val)
-		} else {
-			// Duplicate key line (shouldn't happen in valid TOML); drop it
-			continue
-		}
-	}
-
-	// 2) Append new keys
-	newKeys := []string{}
-	for k := range items {
-		if _, exists := keyIndex[k]; !exists {
-			newKeys = append(newKeys, k)
-		}
-	}
-	sort.Strings(newKeys)
-	for _, k := range newKeys {
-		newLines = append(newLines, fmt.Sprintf("%s = %s", k, formatTomlString(items[k])))
-	}
-
-	// Write back with final newline
-	outContent := strings.Join(newLines, "\n")
-	if !strings.HasSuffix(outContent, "\n") {
-		outContent += "\n"
-	}
-	return os.WriteFile(path, []byte(outContent), 0o644)
-}
-
-func formatTomlString(s string) string {
-	// Use single quotes if value contains double quotes and no single quotes
-	if strings.Contains(s, `"`) && !strings.Contains(s, `'`) && !strings.ContainsAny(s, "\n\r") {
-		return "'" + s + "'"
-	}
-	// Fallback: double quote with escaping
-	return strconv.Quote(s)
+	defer f.Close()
+	enc := toml.NewEncoder(f)
+	return enc.Encode(items)
 }
 
 func findKeyLine(content, key string) int {
@@ -359,7 +266,7 @@ func isSystemCommand(key string) bool {
 		"scp": true, "tar": true, "zip": true, "unzip": true, "chmod": true,
 		"sudo": true, "make": true, "cmake": true, "code": true,
 		"scli":    true,
-		"version": true, "update": true, "init": true, "add": true, "set": true,
+		"version": true, "update": true, "uninstall": true, "init": true, "add": true,
 		"edit": true, "rn": true, "rm": true,
 		"list": true, "log": true,
 	}
@@ -559,16 +466,16 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 			return 2
 		}
 	}
-
-	// list -e opens exactly one file according to scope
 	if mode == "-e" || mode == "--edit" {
-		path, label, code := a.pathFor(sc, false)
-		if code != 0 {
-			return code
-		}
-		if err := a.openEditor(path); err != nil {
-			fmt.Fprintf(a.err, "Không mở được %s: %v\n", label, err)
+		paths := a.listPaths(sc)
+		if len(paths) == 0 {
 			return 2
+		}
+		for _, p := range paths {
+			if err := a.openEditor(p.path); err != nil {
+				fmt.Fprintf(a.err, "Không mở được %s: %v\n", p.label, err)
+				return 2
+			}
 		}
 		return 0
 	}
@@ -577,8 +484,6 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 	if len(paths) == 0 {
 		return 2
 	}
-	// Cache loaded items
-	loaded := make(map[string]map[string]string, len(paths))
 	publicItems := map[string]string{}
 	for _, p := range paths {
 		items, err := a.loadDict(p.path)
@@ -586,13 +491,12 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 			a.printDictError(p.path, err)
 			return 2
 		}
-		loaded[p.path] = items
 		if p.label == "PUBLIC" {
 			publicItems = items
 		}
 	}
 	for _, p := range paths {
-		items := loaded[p.path]
+		items, _ := a.loadDict(p.path)
 		fmt.Fprintf(a.out, "%s (%s)\n", p.label, p.display)
 		keys := sortedKeys(items)
 		if len(keys) == 0 {
@@ -647,7 +551,10 @@ func (a *app) listPaths(sc scope) []listPath {
 func (a *app) openEditor(path string) error {
 	var name string
 	var args []string
-	if editor := strings.TrimSpace(os.Getenv("EDITOR")); editor != "" {
+	if editor := strings.TrimSpace(os.Getenv("SCLI_EDITOR")); editor != "" {
+		parts := strings.Fields(editor)
+		name, args = parts[0], parts[1:]
+	} else if editor := strings.TrimSpace(os.Getenv("EDITOR")); editor != "" {
 		parts := strings.Fields(editor)
 		name, args = parts[0], parts[1:]
 	} else if runtime.GOOS == "windows" {
@@ -869,4 +776,529 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 			}
 			if value, exists := items[key]; exists {
 				command, selected, label = value, scopePublic, "public"
-			
+			}
+		}
+		if command == "" {
+			fmt.Fprintf(a.err, "Key %q không tồn tại trong private hoặc public.\n", key)
+			logError(scopePublic, fmt.Sprintf("key %q not found", key))
+			return 2
+		}
+	}
+	_ = label
+	if isSystemCommand(key) {
+		fmt.Fprintf(a.err, "Key %q trùng hoặc có thể trùng lệnh hệ thống; từ chối chạy để tránh mơ hồ.\n", key)
+		logError(selected, fmt.Sprintf("ambiguous system command key %q", key))
+		return 2
+	}
+	if flag == "show" {
+		fmt.Fprintln(a.out, command)
+		return 0
+	}
+	expanded, err := a.expand(command, assignments, flag == "skip")
+	if err != nil {
+		fmt.Fprintf(a.err, "Lỗi biến khi chạy %s:\n  %s\n  %v\n", key, command, err)
+		logError(selected, err.Error())
+		return 2
+	}
+	if flag == "test" {
+		fmt.Fprintln(a.out, expanded)
+		return 0
+	}
+	code, runErr := a.executeShell(expanded)
+	status := "OK"
+	if code != 0 {
+		status = "FAIL"
+	}
+	a.logRecord(selected, status, key, code, expanded)
+	if runErr != nil && code == 127 {
+		fmt.Fprintf(a.err, "Không khởi chạy được shell: %v\n", runErr)
+	}
+	return code
+}
+
+func isShortcutFlag(s string) bool {
+	switch s {
+	case "-s", "--show", "-t", "--test", "--skip":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeShortcutFlag(s string) string {
+	switch s {
+	case "-s", "--show":
+		return "show"
+	case "-t", "--test":
+		return "test"
+	default:
+		return "skip"
+	}
+}
+
+func parsePlaceholders(command string) ([]placeholder, error) {
+	matches := placeholderRE.FindAllStringSubmatchIndex(command, -1)
+	var result []placeholder
+	for _, m := range matches {
+		// ${NAME} belongs to the shell, not to SCLI's placeholder syntax.
+		if m[0] > 0 && command[m[0]-1] == '$' {
+			continue
+		}
+		p := placeholder{start: m[0], end: m[1], name: command[m[2]:m[3]]}
+		if m[4] >= 0 && m[5] >= 0 {
+			p.def, p.hasDef = command[m[4]:m[5]], true
+		}
+		result = append(result, p)
+	}
+	return result, nil
+}
+
+func validatePlaceholders(command string) error {
+	ps, _ := parsePlaceholders(command)
+	masked := []byte(command)
+	for _, p := range ps {
+		for i := p.start; i < p.end; i++ {
+			masked[i] = ' '
+		}
+	}
+	// Leave shell environment expansions such as ${HOME} untouched.
+	for _, span := range regexp.MustCompile(`\$\{[^{}]+\}`).FindAllStringIndex(command, -1) {
+		for i := span[0]; i < span[1]; i++ {
+			masked[i] = ' '
+		}
+	}
+	remaining := string(masked)
+	if strings.ContainsAny(remaining, "{}") {
+		return errors.New("placeholder phải có dạng {ten} hoặc {ten=value}; tên chỉ gồm chữ, số và dấu gạch dưới")
+	}
+	seen := map[string]bool{}
+	for _, p := range ps {
+		if seen[p.name] {
+			// Repeated placeholders are allowed; they share one input value.
+		}
+		seen[p.name] = true
+	}
+	return nil
+}
+
+func (a *app) expand(command string, provided map[string]string, skip bool) (string, error) {
+	ps, _ := parsePlaceholders(command)
+	values := map[string]string{}
+	for _, p := range ps {
+		if _, done := values[p.name]; done {
+			continue
+		}
+		if raw, ok := provided[p.name]; ok {
+			value, err := normalizeInput(raw)
+			if err != nil {
+				return "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
+			}
+			values[p.name] = value
+			continue
+		}
+		if skip {
+			if !p.hasDef {
+				return "", fmt.Errorf("thiếu {%s}; --skip chỉ dùng được khi placeholder có giá trị mặc định", p.name)
+			}
+			values[p.name] = p.def
+			continue
+		}
+		if p.hasDef {
+			fmt.Fprintf(a.out, "Enter input {%s} [default: %s]: ", p.name, p.def)
+		} else {
+			fmt.Fprintf(a.out, "Enter input {%s}: ", p.name)
+		}
+		raw, err := a.in.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("không đọc được {%s}: %w", p.name, err)
+		}
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			if p.hasDef {
+				values[p.name] = p.def
+				continue
+			}
+			return "", fmt.Errorf("{%s} không được để trống", p.name)
+		}
+		value, err := normalizeInput(raw)
+		if err != nil {
+			return "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
+		}
+		values[p.name] = value
+	}
+	for name := range provided {
+		found := false
+		for _, p := range ps {
+			if p.name == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("placeholder {%s} không tồn tại trong shortcut", name)
+		}
+	}
+	var b strings.Builder
+	last := 0
+	for _, p := range ps {
+		b.WriteString(command[last:p.start])
+		b.WriteString(values[p.name])
+		last = p.end
+	}
+	b.WriteString(command[last:])
+	return b.String(), nil
+}
+
+func normalizeInput(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "NUM(") && strings.HasSuffix(s, ")") {
+		inner := strings.TrimSpace(s[4 : len(s)-1])
+		inner = strings.ReplaceAll(inner, ",", ".")
+		if _, err := strconv.ParseFloat(inner, 64); err != nil {
+			return "", fmt.Errorf("NUM(%s) không phải số hợp lệ", inner)
+		}
+		return inner, nil
+	}
+	if strings.HasPrefix(s, "STR(") && strings.HasSuffix(s, ")") {
+		return s[4 : len(s)-1], nil
+	}
+	return raw, nil
+}
+
+func (a *app) executeShell(command string) (int, error) {
+	shell, args := detectShell()
+	if shell == "" {
+		return 127, errors.New("không tìm thấy shell phù hợp")
+	}
+	cmd := exec.Command(shell, append(args, command)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err := cmd.Run()
+	if err == nil {
+		return 0, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode(), err
+	}
+	return 127, err
+}
+
+func detectShell() (string, []string) {
+	if override := strings.TrimSpace(os.Getenv("SCLI_SHELL")); override != "" {
+		return shellCommand(override)
+	}
+	if runtime.GOOS == "windows" {
+		if os.Getenv("MSYSTEM") != "" {
+			return resolveShell("bash"), []string{"-c"}
+		}
+		// CMD normally exports PROMPT. PSModulePath is also present in CMD on
+		// many Windows installations, so checking it first misdetects CMD.
+		if os.Getenv("PROMPT") != "" {
+			if cs := os.Getenv("ComSpec"); cs != "" {
+				return cs, []string{"/d", "/s", "/c"}
+			}
+			return "cmd.exe", []string{"/d", "/s", "/c"}
+		}
+		if os.Getenv("PSModulePath") != "" {
+			if p, _ := exec.LookPath("pwsh"); p != "" {
+				return p, []string{"-Command"}
+			}
+			return "powershell", []string{"-Command"}
+		}
+		if cs := os.Getenv("ComSpec"); cs != "" {
+			return cs, []string{"/d", "/s", "/c"}
+		}
+		return "cmd.exe", []string{"/d", "/s", "/c"}
+	}
+	if sh := strings.TrimSpace(os.Getenv("SHELL")); sh != "" {
+		return sh, []string{"-c"}
+	}
+	return "/bin/sh", []string{"-c"}
+}
+
+func shellCommand(value string) (string, []string) {
+	base := strings.ToLower(filepath.Base(value))
+	switch base {
+	case "cmd", "cmd.exe":
+		return resolveShell(value), []string{"/d", "/s", "/c"}
+	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		return resolveShell(value), []string{"-Command"}
+	case "bash", "bash.exe", "zsh", "sh", "fish":
+		return resolveShell(value), []string{"-c"}
+	default:
+		if runtime.GOOS == "windows" {
+			return resolveShell(value), []string{"/c"}
+		}
+		return resolveShell(value), []string{"-c"}
+	}
+}
+
+func resolveShell(value string) string {
+	if filepath.IsAbs(value) || strings.ContainsAny(value, `/\\`) {
+		return value
+	}
+	if p, err := exec.LookPath(value); err == nil {
+		return p
+	}
+	return value
+}
+
+func (a *app) logRecord(sc scope, status, key string, code int, command string) {
+	path, _, errCode := a.logPath(sc)
+	if errCode != 0 {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Fprintf(a.err, "Cảnh báo: không ghi được log: %v\n", err)
+		return
+	}
+	defer f.Close()
+	line := fmt.Sprintf("[%s] %-5s %-8s exit=%-3d %s\n", time.Now().Format("2006-01-02 15:04:05"), status, key, code, command)
+	_, _ = f.WriteString(line)
+}
+
+func (a *app) printDictError(path string, err error) {
+	fmt.Fprintf(a.err, "Lỗi dict %s: %v\nGợi ý: kiểm tra dòng được báo, dấu =, dấu nháy và placeholder {ten} hoặc {ten=value}. Không có lệnh nào được chạy.\n", path, err)
+}
+
+func sortedKeys(items map[string]string) []string {
+	keys := make([]string, 0, len(items))
+	for key := range items {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+type githubRelease struct {
+	TagName    string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
+		Name string `json:"name"`
+		URL  string `json:"browser_download_url"`
+	} `json:"assets"`
+}
+
+func repositoryOwnerName(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	value = strings.TrimSuffix(value, "/")
+	value = strings.TrimSuffix(value, ".git")
+	value = strings.TrimPrefix(value, "https://github.com/")
+	value = strings.TrimPrefix(value, "http://github.com/")
+	value = strings.TrimPrefix(value, "git@github.com:")
+	if value == "" || strings.Contains(value, " ") || strings.Count(value, "/") != 1 {
+		return "", false
+	}
+	return value, true
+}
+
+func (a *app) update() int {
+	repoURL := strings.TrimSpace(os.Getenv("SCLI_REPOSITORY_URL"))
+	if repoURL == "" {
+		repoURL = strings.TrimSpace(os.Getenv("SCLI_REPOSITORY"))
+	}
+	if repoURL == "" {
+		repoURL = strings.TrimSpace(appRepository)
+	}
+	repo, ok := repositoryOwnerName(repoURL)
+	if !ok {
+		fmt.Fprintln(a.err, "Binary này chưa được liên kết với GitHub repository. Hãy cài binary từ GitHub Releases hoặc build trong repository có remote origin.")
+		return 2
+	}
+	client := &http.Client{Timeout: 45 * time.Second}
+	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/latest", nil)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "scli-updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Fprintf(a.err, "Không kiểm tra được bản cập nhật: %v\n", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(a.err, "GitHub trả về HTTP %d khi kiểm tra release.\n", resp.StatusCode)
+		return 1
+	}
+	var release githubRelease
+	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+		fmt.Fprintf(a.err, "Dữ liệu release không hợp lệ: %v\n", err)
+		return 1
+	}
+	if release.Draft || release.Prerelease || release.TagName == "" {
+		fmt.Fprintln(a.err, "Không tìm thấy GitHub release ổn định.")
+		return 1
+	}
+	if strings.TrimPrefix(release.TagName, "v") == strings.TrimPrefix(appVersion, "v") {
+		fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", appVersion)
+		return 0
+	}
+	assetName := fmt.Sprintf("scli-%s-%s", runtime.GOOS, runtime.GOARCH)
+	if runtime.GOOS == "windows" {
+		assetName += ".exe"
+	}
+	assetURL := ""
+	for _, asset := range release.Assets {
+		if asset.Name == assetName {
+			assetURL = asset.URL
+			break
+		}
+	}
+	if assetURL == "" {
+		fmt.Fprintf(a.err, "Release %s không có file %s.\n", release.TagName, assetName)
+		return 1
+	}
+	downloadReq, _ := http.NewRequest(http.MethodGet, assetURL, nil)
+	downloadReq.Header.Set("User-Agent", "scli-updater")
+	downloadResp, err := client.Do(downloadReq)
+	if err != nil {
+		fmt.Fprintf(a.err, "Không tải được bản cập nhật: %v\n", err)
+		return 1
+	}
+	defer downloadResp.Body.Close()
+	if downloadResp.StatusCode != http.StatusOK {
+		fmt.Fprintf(a.err, "Tải bản cập nhật thất bại: HTTP %d.\n", downloadResp.StatusCode)
+		return 1
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(a.exe), ".scli-update-*")
+	if err != nil {
+		fmt.Fprintf(a.err, "Không tạo được file tạm: %v\n", err)
+		return 1
+	}
+	tmpPath := tmp.Name()
+	_, copyErr := io.Copy(tmp, downloadResp.Body)
+	closeErr := tmp.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		fmt.Fprintln(a.err, "Không ghi được file cập nhật.")
+		return 1
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(tmpPath, 0o755)
+	}
+	if runtime.GOOS == "windows" {
+		batPath := tmpPath + ".bat"
+		content := "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y \"" + tmpPath + "\" \"" + a.exe + "\" >nul\r\ndel \"%~f0\"\r\n"
+		if err := os.WriteFile(batPath, []byte(content), 0o600); err != nil {
+			_ = os.Remove(tmpPath)
+			fmt.Fprintf(a.err, "Không tạo được script cập nhật: %v\n", err)
+			return 1
+		}
+		cmd := exec.Command("cmd.exe", "/c", "start", "", "/b", batPath)
+		if err := cmd.Start(); err != nil {
+			_ = os.Remove(tmpPath)
+			_ = os.Remove(batPath)
+			fmt.Fprintf(a.err, "Không khởi chạy được trình cập nhật: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(a.out, "Đang cập nhật SCLI lên %s. Trình cập nhật sẽ thay file sau khi SCLI thoát.\n", release.TagName)
+		return 0
+	}
+	if err := os.Rename(tmpPath, a.exe); err != nil {
+		_ = os.Remove(tmpPath)
+		fmt.Fprintf(a.err, "Không thay được file SCLI: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(a.out, "Đã cập nhật SCLI lên %s.\n", release.TagName)
+	return 0
+}
+
+func (a *app) uninstall(args []string) int {
+	if len(args) != 0 {
+		fmt.Fprintln(a.err, "Cú pháp: scli uninstall")
+		return 2
+	}
+
+	fmt.Fprint(a.out, "Bạn có chắc muốn gỡ SCLI khỏi máy? Các file public.toml và log.txt cạnh binary sẽ bị xóa. (y/N): ")
+	answer, _ := a.in.ReadString('\n')
+	if !strings.EqualFold(strings.TrimSpace(answer), "y") && !strings.EqualFold(strings.TrimSpace(answer), "yes") {
+		fmt.Fprintln(a.out, "Đã hủy gỡ cài đặt.")
+		return 0
+	}
+
+	publicPath := a.publicPath()
+	logPath := filepath.Join(filepath.Dir(publicPath), "log.txt")
+
+	if runtime.GOOS == "windows" {
+		batPath := filepath.Join(filepath.Dir(a.exe), ".scli-uninstall-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".bat")
+		content := "@echo off\r\n" +
+			"timeout /t 2 /nobreak >nul\r\n" +
+			"del /q /f \"" + a.exe + "\" >nul 2>&1\r\n" +
+			"del /q /f \"" + publicPath + "\" >nul 2>&1\r\n" +
+			"del /q /f \"" + logPath + "\" >nul 2>&1\r\n" +
+			"del \"%~f0\" >nul 2>&1\r\n"
+		if err := os.WriteFile(batPath, []byte(content), 0o600); err != nil {
+			fmt.Fprintf(a.err, "Không tạo được script gỡ cài đặt: %v\n", err)
+			return 1
+		}
+		cmd := exec.Command("cmd.exe", "/c", "start", "", "/b", batPath)
+		if err := cmd.Start(); err != nil {
+			_ = os.Remove(batPath)
+			fmt.Fprintf(a.err, "Không khởi chạy được trình gỡ cài đặt: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(a.out, "SCLI sẽ được gỡ sau khi tiến trình hiện tại thoát.")
+		return 0
+	}
+
+	removeIfExists := func(path string) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(a.err, "Cảnh báo: không xóa được %s: %v\n", path, err)
+		}
+	}
+	removeIfExists(logPath)
+	removeIfExists(publicPath)
+	removeIfExists(a.exe)
+	fmt.Fprintln(a.out, "Đã gỡ SCLI khỏi máy.")
+	return 0
+}
+
+func (a *app) printHelp() {
+	fmt.Fprintln(a.out, `SCLI — Shortcut CLI
+
+Cú pháp:
+  scli [--public|--private] <lệnh> [flag] [tham số]
+
+Quản lý:
+  scli version                 Xem phiên bản
+  scli update                  Cập nhật từ GitHub Releases
+  scli uninstall                Gỡ SCLI (có xác nhận)
+  scli init                    Tạo .scli/private.toml trong thư mục hiện tại
+  scli add k=v                 Thêm shortcut (lỗi nếu trùng)
+  scli set k=v                 Ghi đè shortcut (có xác nhận)
+  scli edit <key>              Sửa một shortcut
+  scli rn old = new            Đổi tên shortcut
+  scli rm <key>                Xóa shortcut
+  scli list [-v|-e]            Liệt kê hoặc mở dict
+  scli log [-n N|-c|-e]        Xem, xóa hoặc export log
+
+Chạy shortcut:
+  scli <key>                   Chạy shortcut
+  scli <key> -s                Xem lệnh, không chạy
+  scli <key> msg="..."         Truyền placeholder
+  scli <key> -t                Replace và in lệnh, không chạy
+  scli <key> --skip            Bỏ hỏi, dùng giá trị mặc định
+
+Phạm vi (đặt ngay sau scli):
+  -g, --public                 Chỉ dùng public
+  -p, --private                Chỉ dùng private
+
+Placeholder:
+  {name}                       Bắt buộc nhập
+  {name=value}                 Có giá trị mặc định
+  NUM(12.9) / STR(text)        Ép kiểu số / chuỗi khi nhập
+
+Ví dụ:
+  scli gc msg="fix bug"
+  scli gp branch=main
+  scli port -t
+
+Mặc định shortcut được tìm trong private trước, sau đó public.`)
+}
+
+// Test helpers are kept small and deterministic so shell execution can be tested independently.
+func testExpand(command string, provided map[string]string) (string, error) {
+	a := &app{in: bufio.NewReader(strings.NewReader("")), out: io.Discard, err: io.Discard}
+	return a.expand(command, provided, false)
+}

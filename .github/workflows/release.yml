@@ -33,7 +33,7 @@ jobs:
           mkdir -p dist
           cp public.toml dist/
           VERSION="$(tr -d '\r\n' < Version)"
-          REPOSITORY="$GITHUB_REPOSITORY"
+          REPOSITORY="https://github.com/$GITHUB_REPOSITORY"
           build() {
             GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath \
               -ldflags "-s -w -X main.appVersion=$VERSION -X main.appRepository=$REPOSITORY" \

@@ -2,16 +2,26 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 $Version = (Get-Content -Raw Version).Trim()
-if ($env:VERSION) { $Version = $env:VERSION }
+if ($env:SCLI_VERSION) { $Version = $env:SCLI_VERSION }
+elseif ($env:VERSION) { $Version = $env:VERSION }
 
-$Repository = $env:SCLI_REPOSITORY
+$Repository = $env:SCLI_REPOSITORY_URL
+if (-not $Repository) { $Repository = $env:SCLI_REPOSITORY }
 if (-not $Repository) {
   $remote = git remote get-url origin 2>$null
   if ($LASTEXITCODE -eq 0 -and $remote) {
-    $Repository = $remote.Trim() -replace '^https?://github\.com/', '' -replace '^git@github\.com:', '' -replace '\.git$', '' -replace '/$', ''
+    $remote = $remote.Trim()
+    if ($remote -match '^git@github\.com:(.+)$') {
+      $Repository = 'https://github.com/' + $Matches[1]
+    } elseif ($remote -match '^https?://github\.com/(.+)$') {
+      $Repository = 'https://github.com/' + $Matches[1]
+    } else {
+      $Repository = $remote
+    }
   }
 }
-if (-not $Repository) { $Repository = 'unknown' }
+if (-not $Repository) { $Repository = 'https://github.com/ngkyann/scli' }
+$Repository = $Repository.Trim() -replace '/+$', '' -replace '\.git$', ''
 
 $env:CGO_ENABLED = '0'
 
