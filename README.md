@@ -19,7 +19,7 @@ SCLI biến các chuỗi lệnh shell dài thành shortcut ngắn, giúp chạy 
 
 ## Cài đặt
 
-Tải binary phù hợp cùng file `public.toml` từ [GitHub Releases](https://github.com/ngkyann/scli/releases), sau đó giải nén vào một thư mục trong `PATH`.
+Tải gói ZIP phù hợp từ [GitHub Releases](https://github.com/ngkyann/scli/releases) và giải nén. Gói đã có sẵn executable tên `scli` (Windows: `scli.exe`) cùng `public.toml` mặc định, nên có thể chạy ngay mà không cần cấu hình thêm.
 
 ### Windows
 
@@ -35,13 +35,57 @@ PowerShell:
 .\scli.exe version
 ```
 
-Nếu chưa thêm thư mục chứa SCLI vào `PATH`, chạy trực tiếp bằng đường dẫn tuyệt đối hoặc mở terminal tại thư mục giải nén.
+Nếu chưa thêm thư mục chứa SCLI vào `PATH`, hãy chạy lại lệnh cài PATH ở trên trong PowerShell tại thư mục giải nén.
+
+## Cài đặt trên Windows
+
+### Qua WinGet
+
+Sau khi manifest được publish lên winget-pkgs:
+
+```powershell
+winget install ngkyann.scli
+scli version
+```
+
+Hoặc cài manifest local trong repository:
+
+```powershell
+winget settings --enable LocalManifestFiles
+winget install --manifest winget/manifests/n/ngkyann/scli/0.1.0
+```
+
+### Tự động thêm PATH sau khi tải binary thủ công
+
+Giải nén gói Windows rồi chạy shortcut mẫu:
+
+```powershell
+.\scli.exe hello
+```
+
+Muốn gọi `scli` từ thư mục bất kỳ, mở PowerShell tại thư mục giải nén và chạy:
+
+```powershell
+.\scli.exe install
+```
+
+Lệnh thêm thư mục chứa executable vào PATH của user; mở terminal mới để PATH mới có hiệu lực.
+
+### Cài thủ công
+
+Nếu tải riêng file `.exe` thay vì gói ZIP, đặt `scli.exe` cạnh `public.toml` rồi chạy:
+
+```powershell
+.\scli.exe version
+```
+
+Nếu chưa thêm vào PATH, hãy chạy lại lệnh cài PATH ở trên trong PowerShell tại thư mục giải nén.
 
 ### macOS và Linux
 
 ```sh
-chmod +x scli-linux-amd64
-./scli-linux-amd64 version
+chmod +x scli
+./scli version
 ```
 
 Có thể đổi tên binary thành `scli` và thêm thư mục chứa binary vào `PATH`.
@@ -97,6 +141,7 @@ Nếu không chọn phạm vi, SCLI tìm Private trước rồi tìm Public.
 | `scli list -v`      | Liệt kê key và lệnh                           |
 | `scli list -e`      | Mở file cấu hình bằng editor                  |
 | `scli log`          | Xem log                                       |
+| `scli install`      | Thêm thư mục SCLI vào PATH trên Windows       |
 
 ```sh
 scli init
@@ -283,6 +328,35 @@ git commit -m "Bump version to 0.2.1"
 git tag v0.2.1
 git push origin main --tags
 ```
+
+## Đóng gói WinGet
+
+Manifest cho release hiện tại nằm trong `winget/manifests/n/ngkyann/scli/0.1.0/`. Tạo hoặc cập nhật manifest sau khi GitHub Release đã được publish:
+
+```powershell
+.\winget\generate-manifest.ps1
+```
+
+Script đọc `Version`, tải `checksums.txt` của release nếu chưa có file checksum local, xác thực SHA256 rồi sinh 3 YAML manifest. Có thể chỉ định file checksum tùy chỉnh:
+
+```powershell
+.\winget\generate-manifest.ps1 -ChecksumsFile .\checksums.txt
+```
+
+Kiểm tra và cài manifest trên Windows:
+
+```powershell
+.\winget\publish-to-winget.ps1 -ValidateOnly
+```
+
+Sau khi cài `wingetcreate`, submit package mới:
+
+```powershell
+dotnet tool install --global Microsoft.WingetCreate
+.\winget\publish-to-winget.ps1 -Submit
+```
+
+Hoặc tải artifact `winget-manifests-v<VERSION>` từ GitHub Actions và chạy `wingetcreate submit <manifest-directory>` thủ công. Workflow không tự tạo PR lên `microsoft/winget-pkgs`; việc đó cần token và quyền phù hợp.
 
 ## Cấu trúc dự án
 

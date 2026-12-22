@@ -114,6 +114,8 @@ func (a *app) run(args []string) int {
 		return a.listShortcuts(sc, argv)
 	case "log":
 		return a.showLog(sc, argv)
+	case "install":
+		return a.installToPath(argv)
 	default:
 		return a.runShortcut(sc, cmd, argv)
 	}
@@ -266,7 +268,7 @@ func isSystemCommand(key string) bool {
 		"scp": true, "tar": true, "zip": true, "unzip": true, "chmod": true,
 		"sudo": true, "make": true, "cmake": true, "code": true,
 		"scli":    true,
-		"version": true, "update": true, "uninstall": true, "init": true, "add": true,
+		"version": true, "update": true, "uninstall": true, "install": true, "init": true, "add": true,
 		"edit": true, "rn": true, "rm": true,
 		"list": true, "log": true,
 	}
@@ -1221,6 +1223,9 @@ func (a *app) uninstall(args []string) int {
 	logPath := filepath.Join(filepath.Dir(publicPath), "log.txt")
 
 	if runtime.GOOS == "windows" {
+		if err := a.updateWindowsUserPath(filepath.Dir(a.exe), true); err != nil {
+			fmt.Fprintf(a.err, "Cảnh báo: không xóa SCLI khỏi PATH người dùng: %v\n", err)
+		}
 		batPath := filepath.Join(filepath.Dir(a.exe), ".scli-uninstall-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".bat")
 		content := "@echo off\r\n" +
 			"timeout /t 2 /nobreak >nul\r\n" +
@@ -1254,6 +1259,65 @@ func (a *app) uninstall(args []string) int {
 	return 0
 }
 
+func powershellQuote(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
+}
+
+func (a *app) updateWindowsUserPath(directory string, remove bool) error {
+	if runtime.GOOS != "windows" {
+		return errors.New("tính năng install chỉ hỗ trợ Windows")
+	}
+	dir := filepath.Clean(directory)
+	mode := "$entries = @($entries + $dir)"
+	if remove {
+		mode = "$entries = @($entries | Where-Object { $_ -ine $dir })"
+	}
+	script := fmt.Sprintf(`$dir = '%s'
+$path = [Environment]::GetEnvironmentVariable('Path', 'User')
+$entries = @()
+if ($path) { $entries = @($path -split ';' | Where-Object { $_ -and $_.Trim() }) }
+$entries = @($entries | ForEach-Object { $_.Trim().TrimEnd('\') })
+%s
+$newPath = ($entries | Select-Object -Unique) -join ';'
+[Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+`, powershellQuote(dir), mode)
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+func (a *app) installToPath(args []string) int {
+	if len(args) != 0 {
+		fmt.Fprintln(a.err, "Cú pháp: scli install")
+		return 2
+	}
+	if runtime.GOOS != "windows" {
+		fmt.Fprintln(a.err, "Lệnh install tự động thêm PATH hiện chỉ hỗ trợ Windows.")
+		return 2
+	}
+
+	dir := filepath.Dir(a.exe)
+	if err := a.updateWindowsUserPath(dir, false); err != nil {
+		fmt.Fprintf(a.err, "Không thêm SCLI vào PATH người dùng: %v\n", err)
+		return 1
+	}
+
+	publicPath := a.publicPath()
+	if _, err := os.Stat(publicPath); errors.Is(err, os.ErrNotExist) {
+		defaultPublic := "# Public shortcuts — dùng chung cho mọi project.\nhello = 'echo Xin chao, day la scli!'\ncheck = 'go test ./...'\n"
+		if err := os.WriteFile(publicPath, []byte(defaultPublic), 0o644); err != nil {
+			fmt.Fprintf(a.err, "Không tạo được public.toml: %v\n", err)
+			return 1
+		}
+	} else if err != nil {
+		fmt.Fprintf(a.err, "Không kiểm tra được public.toml: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(a.out, "Đã thêm %s vào PATH người dùng. Mở terminal mới rồi chạy: scli version\n", dir)
+	return 0
+}
+
 func (a *app) printHelp() {
 	fmt.Fprintln(a.out, `SCLI — Shortcut CLI
 
@@ -1263,7 +1327,8 @@ Cú pháp:
 Quản lý:
   scli version                 Xem phiên bản
   scli update                  Cập nhật từ GitHub Releases
-  scli uninstall                Gỡ SCLI (có xác nhận)
+  scli install                 Thêm thư mục SCLI vào PATH (Windows)
+  scli uninstall               Gỡ SCLI (có xác nhận)
   scli init                    Tạo .scli/private.toml trong thư mục hiện tại
   scli add k=v                 Thêm shortcut (lỗi nếu trùng)
   scli set k=v                 Ghi đè shortcut (có xác nhận)
@@ -1297,7 +1362,6 @@ Ví dụ:
 Mặc định shortcut được tìm trong private trước, sau đó public.`)
 }
 
-// Test helpers are kept small and deterministic so shell execution can be tested independently.
 func testExpand(command string, provided map[string]string) (string, error) {
 	a := &app{in: bufio.NewReader(strings.NewReader("")), out: io.Discard, err: io.Discard}
 	return a.expand(command, provided, false)

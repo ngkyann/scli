@@ -45,6 +45,24 @@ jobs:
           build linux arm64
           build darwin amd64
           build darwin arm64
+      - name: Package ready-to-run archives
+        shell: bash
+        run: |
+          for binary in dist/scli-*; do
+            filename="${binary##*/}"
+            name="${filename%.exe}"
+            stage="$(mktemp -d)"
+            if [[ "$filename" == *.exe ]]; then
+              cp "$binary" "$stage/scli.exe"
+              executable="scli.exe"
+            else
+              cp "$binary" "$stage/scli"
+              executable="scli"
+            fi
+            cp public.toml "$stage/public.toml"
+            (cd "$stage" && zip -q "$GITHUB_WORKSPACE/dist/${name}.zip" "$executable" public.toml)
+            rm -rf "$stage"
+          done
       - name: Generate checksums
         run: |
           cd dist
@@ -53,3 +71,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --title "SCLI $GITHUB_REF_NAME" --generate-notes
+      - name: Generate Winget manifest
+        id: winget-manifest
+        shell: pwsh
+        run: |
+          ./winget/generate-manifest.ps1
+          $version = (Get-Content -Raw Version).Trim()
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Upload Winget manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winget-manifests-${{ github.ref_name }}
+          path: winget/manifests/n/ngkyann/scli/${{ steps.winget-manifest.outputs.version }}/

@@ -289,3 +289,26 @@ func TestUninstallConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallCommand(t *testing.T) {
+	a := newTestApp(t)
+
+	if code := a.run([]string{"install", "extra"}); code != 2 {
+		t.Fatalf("install extra args code = %d, want 2", code)
+	}
+	if code := a.run([]string{"uninstall", "extra"}); code != 2 {
+		t.Fatalf("uninstall extra args code = %d, want 2", code)
+	}
+}
+
+func TestInstallToPathPlatformHandling(t *testing.T) {
+	a := newTestApp(t)
+	if runtime.GOOS != "windows" {
+		if code := a.installToPath(nil); code != 2 {
+			t.Fatalf("installToPath on %s returned %d, want 2", runtime.GOOS, code)
+		}
+	}
+	if got := powershellQuote(`C:\Users\O'Brien\scli`); got != `C:\Users\O''Brien\scli` {
+		t.Fatalf("powershellQuote = %q", got)
+	}
+}
