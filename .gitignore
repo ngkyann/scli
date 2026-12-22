@@ -1,0 +1,14 @@
+# Binary
+/scli
+/scli.exe
+/scli-*
+/dist/
+
+# Log & private
+/log.txt
+/.scli/
+*.log
+
+# Temp
+*.tmp
+.scli-update-*
