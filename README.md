@@ -111,37 +111,39 @@ scli gp branch=feature-x
 ## Cú pháp
 
 ```text
-scli [--public|--private] <lệnh> [flag] [tham số]
+scli [--public|--private] [--no-color] <lệnh> [flag] [tham số]
 ```
 
-Phạm vi đặt ngay sau `scli`:
+Phạm vi và cờ toàn cục đặt ngay sau `scli`:
 
-| Cờ                           | Phạm vi     |
-| ---------------------------- | ----------- |
-| `-g`, `--public`, `--global` | Chỉ Public  |
-| `-p`, `--private`            | Chỉ Private |
+| Cờ                           | Phạm vi / Tác dụng              |
+| ---------------------------- | ------------------------------- |
+| `-g`, `--public`, `--global` | Chỉ Public                      |
+| `-p`, `--private`            | Chỉ Private                     |
+| `--no-color`                 | Tắt màu ANSI (hoặc `NO_COLOR`)  |
 
 Nếu không chọn phạm vi, SCLI tìm Private trước rồi tìm Public.
 
 ## Quản lý shortcut
 
-| Lệnh                | Ý nghĩa                                       |
-| ------------------- | --------------------------------------------- |
-| `scli version`      | Hiển thị phiên bản                            |
-| `scli update`       | Kiểm tra và cập nhật từ GitHub Releases       |
-| `scli uninstall`    | Gỡ SCLI sau khi xác nhận                      |
-| `scli help`         | Hiển thị hướng dẫn                            |
-| `scli init`         | Tạo `.scli/private.toml` tại project hiện tại |
-| `scli add k=v`      | Thêm shortcut, báo lỗi nếu key đã tồn tại     |
-| `scli set k=v`      | Ghi đè shortcut sau khi xác nhận              |
-| `scli edit <key>`   | Sửa shortcut tương tác                        |
-| `scli rn old = new` | Đổi tên shortcut                              |
-| `scli rm <key>`     | Xóa shortcut                                  |
-| `scli list`         | Liệt kê shortcut                              |
-| `scli list -v`      | Liệt kê key và lệnh                           |
-| `scli list -e`      | Mở file cấu hình bằng editor                  |
-| `scli log`          | Xem log                                       |
-| `scli install`      | Thêm thư mục SCLI vào PATH trên Windows       |
+| Lệnh                         | Ý nghĩa                                                    |
+| ---------------------------- | ---------------------------------------------------------- |
+| `scli version`               | Hiển thị phiên bản                                         |
+| `scli update [--check]`      | Kiểm tra/cập nhật từ GitHub Releases (xác thực SHA256)     |
+| `scli uninstall [-y]`        | Gỡ SCLI (có xác nhận, `-y`/`--yes` để bỏ hỏi)              |
+| `scli doctor [--json]`       | Kiểm tra PATH, shell, editor, tính hợp lệ dict và log      |
+| `scli completion <shell>`    | Tạo script Tab completion (`bash`, `zsh`, `fish`, `powershell`) |
+| `scli help [lệnh]`           | Hiển thị hướng dẫn tổng quan hoặc chi tiết từng lệnh       |
+| `scli init`                  | Tạo `.scli/private.toml` tại project hiện tại              |
+| `scli add k=v`               | Thêm shortcut, báo lỗi nếu key đã tồn tại                  |
+| `scli set [-y] k=v`          | Ghi đè shortcut (có xác nhận, `-y`/`--yes` để bỏ hỏi)      |
+| `scli edit <key>`            | Sửa shortcut tương tác                                     |
+| `scli rn old = new`          | Đổi tên shortcut                                           |
+| `scli rm <key>`              | Xóa shortcut                                               |
+| `scli list [-v|-e] [--json]` | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở dict          |
+| `scli which [--json] <key>`  | Xem scope, file nguồn, lệnh gốc và placeholder của key     |
+| `scli log`                   | Xem log (`-n/--lines N`, `-c`, `-e [-o FILE]`, `--json`)   |
+| `scli install`               | Thêm thư mục SCLI vào PATH trên Windows                    |
 
 ```sh
 scli init
@@ -237,18 +239,39 @@ export SCLI_EDITOR="code --wait"
 ## Logging
 
 - Public log: `log.txt` cạnh `public.toml`.
-- Private log: `.scli/log.txt`.
-- `scli log -n N` hiển thị N dòng cuối.
+- Private log: `.scli/log.txt` (xem bằng `scli -p log`).
+- `scli log -n N` (hoặc `--lines N`) hiển thị N dòng cuối.
+- `scli log --json` xuất log dạng JSON (kết hợp được với `-n`).
 - `scli log -c` xóa log.
-- `scli log -e` export log.
-- `-t`, `--test`, `-s`, `--show`, `list` và `help` không ghi log.
+- `scli log -e` export log (`-o <file>` hoặc `PATH=<file>`).
+- `-t`, `--test`, `-s`, `--show`, `list`, `which`, `doctor` và `help` không ghi log.
 
 ```sh
 scli log
 scli log -n 20
+scli log -n 10 --json
 scli log -c
 scli log -e
+scli log -e -o ./scli-log.txt
 scli log -e PATH=./scli-log.txt
+```
+
+## Shell completion
+
+```powershell
+# PowerShell ($PROFILE)
+scli completion powershell | Out-String | Invoke-Expression
+```
+
+```sh
+# Bash (~/.bashrc)
+eval "$(scli completion bash)"
+
+# Zsh (~/.zshrc)
+eval "$(scli completion zsh)"
+
+# Fish
+scli completion fish > ~/.config/fish/completions/scli.fish
 ```
 
 Exit code `2` dành cho lỗi của SCLI. Khi chạy shortcut, exit code của shell được giữ nguyên.
@@ -363,7 +386,15 @@ Hoặc tải artifact `winget-manifests-v<VERSION>` từ GitHub Actions và ch�
 ```text
 scli/
 ├── main.go
+├── dict.go
+├── commands.go
+├── runner.go
+├── lifecycle.go
+├── doctor.go
+├── completion.go
+├── style.go
 ├── main_test.go
+├── improvements_test.go
 ├── go.mod
 ├── go.sum
 ├── Version

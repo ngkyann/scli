@@ -1,0 +1,210 @@
+# Báo cáo cải tiến SCLI theo chuẩn CLI hiện đại
+
+- **Dự án:** `scli` (`d:\SHARED\Github\scli`)
+- **Phiên bản:** `0.1.1` (đã đồng bộ `appVersion` trong code với file `Version`)
+- **Ngày thực hiện:** 2026-12-23
+- **Nguyên tắc:** Không thêm thư viện ngoài (chỉ dùng Go stdlib + `github.com/BurntSushi/toml v1.4.0`), tương thích Go 1.21+, giữ toàn bộ hành vi và bản sắc riêng của `scli`.
+
+---
+
+## 1. Nét riêng của `scli` được giữ nguyên
+
+Trong quá trình nâng cấp, các đặc điểm cốt lõi tạo nên bản sắc của `scli` đều được bảo toàn 100%:
+
+- **Ngôn ngữ tiếng Việt trực diện, súc tích:** Thông báo lỗi, hướng dẫn và kết quả ngắn gọn, dễ hiểu.
+- **Một binary duy nhất, khởi động tức thì:** Không đưa framework nặng như Cobra/Viper vào project; giữ dependency tối thiểu.
+- **Mô hình Public / Private dictionary:** `public.toml` cạnh binary và `.scli/private.toml` dò ngược lên từ thư mục hiện tại; Private override Public theo mặc định, đi kèm `-g`/`--public`/`--global` và `-p`/`--private`.
+- **Cú pháp đặc trưng:** `add k=v`, `set k=v`, `edit <key>`, `rn old = new`, `rm <key>`, `list [-v|-e]`, `log [-n N|-c|-e]` và legacy `PATH=<file>`.
+- **Placeholder có kiểu:** `{name}`, `{name=default}`, `NUM(...)` (kể cả dấu phẩy thập phân `12,9`), `STR(...)`, giữ nguyên `${SHELL_VAR}`, cờ `-s`/`--show`, `-t`/`--test`, `--skip`.
+- **Tự phát hiện shell & override:** Giữ nguyên thứ tự ưu tiên `MSYSTEM` → `PROMPT` (CMD) → `PSModulePath` (PowerShell) và các biến `SCLI_SHELL`, `SCLI_EDITOR`, `EDITOR`.
+- **Quy ước exit code:** `2` cho lỗi của SCLI; giữ nguyên exit code của tiến trình shell khi chạy shortcut.
+
+---
+
+## 2. Danh sách task đã tự đề xuất & hoàn thành
+
+| # | Hạng mục | Trạng thái |
+|---|---|---|
+| 1 | Rà soát toàn bộ codebase & chạy test baseline (12/12 pass) | Hoàn thành |
+| 2 | Tách `main.go` (1.368 dòng) thành các module rõ trách nhiệm + tạo `style.go` (ANSI theo TTY / `NO_COLOR`) | Hoàn thành |
+| 3 | Sửa các lỗi logic & bảo toàn dữ liệu trong dict, runner, log và prompt | Hoàn thành |
+| 4 | Gia cố bảo mật và độ tin cậy cho `update`, `uninstall` và thao tác Windows User PATH | Hoàn thành |
+| 5 | Nâng cấp trải nghiệm CLI hiện đại: per-command `--help`, gợi ý typo, `list` lọc/căn cột động/`--json`, `which`, `-y`/`--yes` | Hoàn thành |
+| 6 | Bổ sung `scli doctor` và `scli completion` (động qua `__complete`) cho 4 shell | Hoàn thành |
+| 7 | Mở rộng test suite (`improvements_test.go`), cập nhật `README.md`, sửa `build-windows.bat`, rebuild `scli.exe` và smoke test | Hoàn thành |
+| 8 | Lập báo cáo chi tiết (`IMPROVEMENT_REPORT.md`) | Hoàn thành |
+
+---
+
+## 3. Chi tiết các thay đổi (Đã làm gì & Mục đích)
+
+### 3.1. Tái cấu trúc module (từ 1 file sang 8 file mã nguồn)
+
+Trước khi sửa, toàn bộ logic nằm trong một file `main.go` dài 1.368 dòng, khó đọc, khó bảo trì và dễ phát sinh lỗi khi mở rộng. Codebase đã được tách thành các file cùng `package main` (không làm thay đổi bất kỳ script build hay CI nào):
+
+| File | Số dòng | Vai trò | Mục đích |
+|---|---:|---|---|
+| [main.go](file:///d:/SHARED/Github/scli/main.go) | 270 | Entrypoint, parse cờ toàn cục, điều phối lệnh, help tổng quan và help từng lệnh | Giữ điểm vào gọn nhẹ, dễ tra cứu toàn bộ bề mặt CLI |
+| [dict.go](file:///d:/SHARED/Github/scli/dict.go) | 438 | Đọc/ghi TOML, bảo toàn comment, atomic write, `init`, validate key/scope | Tách biệt tầng lưu trữ và kiểm tra hợp lệ dữ liệu |
+| [commands.go](file:///d:/SHARED/Github/scli/commands.go) | 731 | `add`, `set`, `edit`, `rn`, `rm`, `list`, `which`, `log`, `logRecord`, xuất JSON | Tập trung các lệnh quản lý shortcut và log |
+| [runner.go](file:///d:/SHARED/Github/scli/runner.go) | 491 | Tra cứu shortcut, placeholder, `normalizeInput`, phát hiện shell/editor, thực thi lệnh | Gom toàn bộ luồng chạy shortcut ở một nơi |
+| [lifecycle.go](file:///d:/SHARED/Github/scli/lifecycle.go) | 536 | `update` (semver + SHA256), `uninstall`, `install`, cập nhật Windows PATH | Cô lập logic cài đặt/cập nhật/gỡ có rủi ro hệ thống cao |
+| [doctor.go](file:///d:/SHARED/Github/scli/doctor.go) | 236 | Lệnh `doctor [--json]` kiểm tra sức khỏe môi trường | Hỗ trợ tự chẩn đoán nhanh khi gặp sự cố cấu hình |
+| [completion.go](file:///d:/SHARED/Github/scli/completion.go) | 217 | Lệnh `completion` (Bash/Zsh/Fish/PowerShell) và `__complete` nội bộ | Cung cấp gợi ý Tab động theo đúng shortcut đang có |
+| [style.go](file:///d:/SHARED/Github/scli/style.go) | 182 | Helper màu ANSI tự tắt theo TTY/`NO_COLOR`, tính độ rộng cột, Levenshtein | Dùng chung cho UX CLI mà không cần thêm dependency |
+
+Ngoài ra, hàm chết `testExpand` ở cuối `main.go` cũ đã được gỡ bỏ, và `appVersion` mặc định đã được đồng bộ từ `"0.1.0"` lên `"0.1.1"` để khớp với file `Version` khi chạy `go build .` hoặc `go test`.
+
+---
+
+### 3.2. Các lỗi thực tế đã phát hiện và khắc phục
+
+1. **Ghi file TOML không nguyên tử và làm mất comment (`dict.go` — `saveDict`, `encodeDictPreservingComments`, `atomicWriteFile`)**
+   - *Trước:* `os.Create(path)` cắt trắng file ngay tại chỗ; nếu lỗi giữa chừng sẽ mất toàn bộ shortcut. Đồng thời `toml.NewEncoder` xóa sạch mọi comment tiếng Việt và khối `# --- Ví dụ mẫu ---` trong `public.toml`.
+   - *Đã làm:* Ghi qua file tạm cùng thư mục → `Sync` → `Close` → `Chmod` (giữ quyền file cũ) → `os.Rename` nguyên tử. Cập nhật từng dòng key-value để giữ nguyên header comment, inline comment và ví dụ mẫu bị comment, chỉ thêm key mới sau block entry đang hoạt động. Tự động fallback sang encode đầy đủ nếu file có chuỗi đa dòng/TOML table, và **decode kiểm chứng round-trip khớp 100%** với map trước khi commit.
+   - *Mục đích:* Ngăn mất dữ liệu cấu hình và không phá hỏng trải nghiệm đọc/chỉnh tay file `public.toml`.
+
+2. **Chạy `scli -p <key>` khi chưa `scli init` bị thoát im lặng (`runner.go` — `runShortcut`)**
+   - *Trước:* Gọi `a.pathFor(sc, false)` nên không in bất kỳ thông báo lỗi nào ra stderr trước khi trả mã lỗi `2`.
+   - *Đã làm:* Khi `sc == scopePrivate`, gọi `a.pathFor(sc, true)` để in rõ `Chưa khởi tạo private. Chạy "scli init" trước.` (vẫn giữ ghi log lỗi).
+   - *Mục đích:* Tránh lỗi khó hiểu ("thất bại im lặng") khi người dùng chưa khởi tạo `.scli/`.
+
+3. **`listShortcuts` đọc mỗi từ điển 2 lần và nuốt lỗi lần 2 (`commands.go`)**
+   - *Trước:* Vòng lặp đầu đọc tất cả dict chỉ để lấy `publicItems`, vòng lặp sau đọc lại lần nữa với `items, _ := a.loadDict(p.path)`.
+   - *Đã làm:* Đọc mỗi file một lần duy nhất vào slice `loadedDict`, tái sử dụng dữ liệu cho cả bản hiển thị văn bản và `--json`.
+   - *Mục đích:* Tăng tốc, giảm I/O thừa và xử lý lỗi nhất quán.
+
+4. **Kiểm tra placeholder truyền thừa quá muộn & prompt làm bẩn stdout (`runner.go`, `commands.go`, `lifecycle.go`)**
+   - *Trước:* `expand` hỏi người dùng nhập lần lượt các placeholder bắt buộc trước, rồi sau cùng mới báo lỗi `placeholder {typo} không tồn tại`. Ngoài ra mọi câu hỏi tương tác (`Enter input`, xác nhận ghi đè, xác nhận gỡ, `edit`) đều in ra `stdout`.
+   - *Đã làm:* Kiểm tra toàn bộ tên placeholder được truyền **trước khi** mở prompt. Chuyển các prompt tương tác sang `stderr` (`a.err`), giữ `stdout` sạch cho dữ liệu đầu ra (phục vụ pipe như `scli deploy -t | ...`). Khi stdin gặp EOF ở placeholder bắt buộc, bổ sung gợi ý truyền `name=gia_tri` nếu chạy không tương tác.
+   - *Mục đích:* Đúng chuẩn Unix/CLI hiện đại và giúp người dùng không mất công nhập liệu vô ích.
+
+5. **`NUM(...)` chấp nhận `NaN` và `Inf` (`runner.go` — `normalizeInput`)**
+   - *Trước:* `strconv.ParseFloat("NaN", 64)` và `ParseFloat("Inf", 64)` trả `err == nil`.
+   - *Đã làm:* Từ chối `math.IsNaN(v)` và `math.IsInf(v, 0)`.
+   - *Mục đích:* Đảm bảo kiểm tra kiểu số chặt chẽ đúng như cam kết của `NUM(...)`.
+
+6. **Lệnh đa dòng làm vỡ cấu trúc `log.txt` & xử lý `-n` trên log rỗng (`commands.go`)**
+   - *Trước:* `logRecord` ghi nguyên `\r`, `\n`, `\t` khiến một bản ghi bị tách thành nhiều dòng, làm sai `scli log -n N`; cũng không đảm bảo thư mục cha tồn tại trước khi mở file.
+   - *Đã làm:* Escape `\r\n`, `\n`, `\r`, `\t` trước khi ghi log (`sanitizeLogCommand`), gọi `os.MkdirAll`, và sửa điều kiện hiển thị `Chưa có log.` cho cả `scli log -n N` khi log rỗng (trong khi `scli log -n 0` vẫn in rỗng).
+   - *Mục đích:* Giữ tính toàn vẹn của lịch sử chạy và hành vi nhất quán.
+
+7. **Lỗi nhỏ về format và script build**
+   - Sửa khoảng trắng kép `"scli  set ..."` khi `scli add` gặp key trùng trong scope mặc định (`formatScopedCmd` trong `dict.go`).
+   - Cải thiện `findKeyLine` dùng `parseTOMLLineKey` để không match nhầm tiền tố key (ví dụ tìm `foo` không khớp `foobar = ...`), hỗ trợ cả key nháy đơn và nháy kép.
+   - Trong `edit`, nếu giá trị mới giống hệt giá trị cũ sẽ báo `Không có thay đổi` và không ghi đè file vô ích. Trong `rn`, nếu `old == new` báo rõ không có thay đổi thay vì báo lỗi key đã tồn tại.
+   - Trong [build-windows.bat](file:///d:/SHARED/Github/scli/build-windows.bat), bổ sung loại bỏ tiền tố `http://github.com/` cho đồng nhất với `build.ps1` và `build.sh`.
+   - Bổ sung kiểm tra xung đột khi người dùng truyền đồng thời `-g`/`--public` và `-p`/`--private`, và sửa thông báo khi chỉ truyền `--no-color` không kèm lệnh.
+
+---
+
+### 3.3. Bảo mật & độ tin cậy cho `update`, `uninstall`, `install` (`lifecycle.go`)
+
+1. **Xác thực SHA256 trong `scli update` (`parseChecksums`, `verifyFileSHA256`)**
+   - *Trước:* Tải binary từ GitHub Releases và thay thế trực tiếp mà không đối chiếu mã băm dù workflow phát hành (`.github/workflows/release.yml`) đã luôn sinh sẵn `checksums.txt`.
+   - *Đã làm:* Tải `checksums.txt` của cùng release, đối chiếu SHA256 của file binary tạm trước khi thay thế. Nếu thiếu `checksums.txt`, thiếu entry hoặc sai hash sẽ xóa file tạm và dừng với exit code `1`.
+   - *Mục đích:* Chống binary hỏng khi truyền tải hoặc bị giả mạo trên chuỗi phân phối.
+
+2. **So sánh phiên bản theo SemVer & chế độ `--check`**
+   - *Trước:* So sánh chuỗi bằng nhau đơn thuần, nên bản build mới hơn có thể bị hạ cấp về release cũ; không có cách chỉ kiểm tra mà không tải.
+   - *Đã làm:* Viết `parseSemver`/`compareSemver` (hỗ trợ pre-release như `1.0.0-rc.1 < 1.0.0`), từ chối hạ cấp và thêm `scli update --check`.
+   - *Mục đích:* An toàn cho cả người dùng bản phát hành lẫn developer build từ source.
+
+3. **Giới hạn kích thước response, xử lý lỗi request & hỗ trợ `GITHUB_TOKEN`**
+   - *Đã làm:* Kiểm tra lỗi từ `http.NewRequest`, giới hạn đọc metadata ở 1 MiB và binary ở 256 MiB (`io.LimitReader`), hỗ trợ `GITHUB_TOKEN` (tùy chọn) và báo thông điệp rõ khi bị GitHub rate limit (HTTP 403/429). Cho phép tiêm `httpClient` và `releaseAPIBase` trong test để kiểm thử offline bằng `httptest.NewServer`.
+   - *Mục đích:* Tránh tiêu thụ bộ nhớ bất thường, xử lý lỗi mạng rõ ràng và kiểm thử tự động đáng tin cậy.
+
+4. **Thoát ký tự đặc biệt trong script `.bat` trên Windows (`escapeBatchPath`)**
+   - *Trước:* Đường dẫn file được ghép thẳng vào file `.bat` khi cập nhật hoặc gỡ cài đặt; nếu đường dẫn chứa `%` thì `cmd.exe` sẽ tự expand biến môi trường.
+   - *Đã làm:* Escape `%` thành `%%` và từ chối đường dẫn chứa dấu `"`.
+   - *Mục đích:* Ngăn lỗi/injection đường dẫn khi chạy `update` hoặc `uninstall` trên Windows.
+
+5. **Hoàn thiện `updateWindowsUserPath` và cờ `-y`/`--yes` cho `uninstall`**
+   - *Đã làm:* Loại trùng lặp PATH không phân biệt hoa thường (`HashSet` với `OrdinalIgnoreCase`), không cắt dấu `\` của thư mục gốc ổ đĩa (ví dụ `C:\`), xuất stdout/stderr qua `a.out`/`a.err` thay vì ép `os.Stdout`/`os.Stderr`, và thêm `-y`/`--yes` cho `scli uninstall` (cũng như `scli set`).
+   - *Mục đích:* Tránh làm hỏng PATH người dùng trên Windows và hỗ trợ tự động hóa/CI không tương tác.
+
+---
+
+### 3.4. Chuẩn CLI hiện đại & tính năng mới
+
+1. **Màu ANSI có điều kiện (`style.go`)**
+   - Tự động tắt màu khi có biến `NO_COLOR`, `SCLI_NO_COLOR`, `TERM=dumb`, cờ `--no-color`, hoặc output không phải TTY (được redirect/pipe). Trên Windows chỉ bật màu khi có terminal hiện đại (`WT_SESSION`, `TERM_PROGRAM`, `TERM`, `ConEmuANSI=ON`, `ANSICON`, hoặc `FORCE_COLOR`).
+   - *Mục đích:* Dễ quét thông tin bằng mắt trên terminal nhưng không bao giờ làm bẩn output khi pipe hoặc trong test.
+
+2. **Help chi tiết theo từng lệnh & từng shortcut (`main.go`, `runner.go`)**
+   - Hỗ trợ `scli help <lệnh>` và `<lệnh> -h|--help` cho mọi lệnh con (và cả `scli <shortcut> --help` để xem lệnh gốc cùng danh sách placeholder).
+   - *Mục đích:* Người dùng tra cứu cú pháp tại chỗ thay vì phải đọc lại README hay gặp lỗi cú pháp.
+
+3. **Gợi ý khi gõ sai (`style.go` — `levenshtein`, `suggestSimilar`)**
+   - Dùng khoảng cách Levenshtein trên `[]rune` để gợi ý tối đa 3 key/lệnh gần nhất khi không tìm thấy shortcut trong `run`, `edit`, `rn`, `rm`, `which` (ví dụ `scli deply` → `Có phải ý bạn: "deploy"?`).
+   - *Mục đích:* Giảm ma sát khi gõ nhanh shortcut bị sai chính tả.
+
+4. **Nâng cấp `scli list` và `scli log` (`commands.go`)**
+   - `list -v`: căn cột theo độ dài lớn nhất thực tế của key thay vì cố định `%-12s`.
+   - `list [từ_khóa]`: lọc không phân biệt hoa thường theo key hoặc nội dung lệnh.
+   - `list --json`: xuất mảng JSON có `scope`, `path`, `key`, `command`, `overrides_public`, `placeholders`.
+   - `log --lines N` (giữ tương thích `-n` và `--n`), `log -e -o <file>` (giữ tương thích `PATH=<file>`), và `log --json` (kết hợp được với `-n`).
+   - *Mục đích:* Thuận tiện khi số lượng shortcut lớn và dễ tích hợp với script (`jq`, PowerShell `ConvertFrom-Json`, v.v.).
+
+5. **Thêm lệnh `scli which [--json] <key>` (`commands.go`)**
+   - Tận dụng tên lệnh `which` đã được giữ chỗ sẵn trong `isSystemCommand` (không gây xung đột với bất kỳ shortcut hợp lệ nào của người dùng).
+   - Hiển thị scope đang có hiệu lực (`private` hay `public`), đường dẫn file nguồn, lệnh gốc, shortcut public bị override (nếu có) và phân loại placeholder (bắt buộc / mặc định).
+   - *Mục đích:* Giúp hiểu rõ shortcut nào đang thực sự chạy khi làm việc với nhiều project có `.scli/private.toml`.
+
+6. **Thêm lệnh `scli doctor [--json]` (`doctor.go`)**
+   - Kiểm tra phiên bản, binary path, biến `PATH` (gợi ý `scli install` trên Windows nếu thiếu), shell đang dùng, editor, tính hợp lệ và số lượng shortcut của `public.toml`/`.scli/private.toml`, key không hợp lệ/trùng lệnh hệ thống, số shortcut override và dung lượng log.
+   - Căn thẳng hàng label động theo độ dài tên mục dài nhất. Trả exit code `0` khi không có lỗi (cảnh báo vẫn trả `0`), `1` khi có lỗi nghiêm trọng (ví dụ TOML lỗi hoặc thiếu shell).
+   - *Mục đích:* Phát hiện sớm lỗi cấu hình trước khi chạy shortcut.
+
+7. **Thêm lệnh `scli completion <bash|zsh|fish|powershell>` & `__complete` (`completion.go`)**
+   - Sinh script completion sẵn dùng cho 4 shell phổ biến; gọi `scli __complete` để gợi ý động các lệnh con, cờ, tên shortcut trong phạm vi hiện tại (tôn trọng `-p`/`-g`), và cả tên `placeholder=` sau tên shortcut.
+   - Hàm `lookupShortcutBestEffort` đảm bảo completion vẫn gợi ý được shortcut public/placeholder ngay cả khi file `.scli/private.toml` đang sửa dở/tạm lỗi cú pháp.
+   - Tên `__complete` bắt đầu bằng `_` nên không bao giờ trùng key shortcut hợp lệ (`keyRE` yêu cầu bắt đầu bằng chữ hoặc số).
+   - *Mục đích:* Tab completion là tính năng giá trị cao nhất với một công cụ shortcut CLI.
+
+---
+
+### 3.5. Tài liệu & kiểm thử
+
+- [README.md](file:///d:/SHARED/Github/scli/README.md): Cập nhật bảng cờ toàn cục, bảng lệnh (`doctor`, `completion`, `which`, `update --check`, `set -y`, `uninstall -y`, `list --json`/lọc, `log --lines`/`-o`/`--json`), mục **Shell completion** và cây thư mục dự án.
+- [improvements_test.go](file:///d:/SHARED/Github/scli/improvements_test.go) (476 dòng, 10 nhóm test mới): Kiểm thử bảo toàn comment + atomic write, lỗi private chưa init, validate placeholder trước khi prompt, prompt ra stderr, `NUM(NaN/Inf)`, `set -y`, gợi ý typo, `edit`/`rn`/`rm`, `list` căn cột động/lọc/`--json`, `which`, escape newline trong log, `log --json` + `-e -o`, per-command `--help`, xung đột `-g`/`-p`, `compareSemver`, `update --check` và xác thực SHA256 qua `httptest.NewServer`, `escapeBatchPath`, `doctor`, `completion` 4 shell, `__complete` khi file private lỗi, `uninstall -y` và `NO_COLOR`/`--no-color`.
+- [main_test.go](file:///d:/SHARED/Github/scli/main_test.go) (314 dòng, 12 test gốc): **Giữ nguyên không sửa đổi** và toàn bộ vẫn pass, xác nhận tương thích ngược.
+
+---
+
+## 4. Kết quả kiểm tra & xác minh
+
+Tất cả lệnh kiểm tra dưới đây đều kết thúc với exit code `0`:
+
+- `gofmt -l .`: Không có file nào lệch chuẩn format.
+- `go vet ./...`: Không có cảnh báo.
+- `go test ./...`: **22/22 test pass** (`ok scli 1.673s`) — gồm 12 test cũ và 10 test mới.
+- Rebuild binary: Đã build lại [scli.exe](file:///d:/SHARED/Github/scli/scli.exe) với `-trimpath -ldflags "-s -w -X main.appVersion=0.1.1 -X main.appRepository=https://github.com/ngkyann/scli"`.
+- Smoke test trên binary thật:
+  - `.\scli.exe version` → `scli 0.1.1`
+  - `.\scli.exe list -v` → hiển thị căn cột chuẩn `check` và `hello`
+  - `.\scli.exe which check` → hiển thị scope `public (D:/SHARED/Github/scli/public.toml)` và lệnh `go test ./...`
+  - `.\scli.exe __complete ch` → `check`
+  - `.\scli.exe doctor`:
+    ```text
+    [OK]   Version:      scli 0.1.1 (windows/amd64)
+    [INFO] Binary:       D:\SHARED\Github\scli\scli.exe
+    [WARN] PATH:         D:\SHARED\Github\scli chưa có trong PATH (chạy "scli install" để thêm vào PATH người dùng)
+    [OK]   Shell:        powershell -Command (tự phát hiện)
+    [OK]   Editor:       notepad (mặc định)
+    [OK]   Public dict:  D:\SHARED\Github\scli\public.toml (2 shortcut)
+    [INFO] Private dict: chưa khởi tạo trong thư mục hiện tại hoặc thư mục cha (dùng "scli init" nếu cần)
+    [INFO] Public log:   D:\SHARED\Github\scli\log.txt (194 bytes)
+
+    Hoàn tất với 1 cảnh báo.
+    ```
+
+---
+
+## 5. Lưu ý & đề xuất tiếp theo
+
+- **Không chạm tới dữ liệu người dùng và manifest cũ:** `public.toml`, `log.txt` và `winget/manifests/n/ngkyann/scli/0.1.0/*` được giữ nguyên.
+- **Thêm vào PATH (tùy chọn):** Theo kết quả `scli doctor`, thư mục `D:\SHARED\Github\scli` chưa nằm trong PATH; nếu muốn gọi `scli` từ mọi nơi, có thể chạy `.\scli.exe install` rồi mở terminal mới.
+- **Kích hoạt Tab completion (tùy chọn):** Chạy `scli completion powershell | Out-String | Invoke-Expression` (hoặc thêm dòng đó vào `$PROFILE`).
+- **Tạo manifest WinGet cho bản `0.1.1`:** Khi tag và publish release `v0.1.1` lên GitHub, CI sẽ tự sinh manifest WinGet mới từ `checksums.txt`.
+- **Trạng thái Git hiện tại:** Đã sửa `README.md`, `build-windows.bat`, `main.go`; thêm `commands.go`, `completion.go`, `dict.go`, `doctor.go`, `improvements_test.go`, `lifecycle.go`, `runner.go`, `style.go` và file báo cáo `IMPROVEMENT_REPORT.md`. Chưa commit tự động để bạn chủ động kiểm tra diff trước khi commit.
