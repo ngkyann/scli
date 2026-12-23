@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	_ "embed"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,8 +11,19 @@ import (
 	"strings"
 )
 
-var appVersion = "0.1.1"
+//go:embed Version
+var embeddedVersion string
+
+// appVersion defaults to the embedded Version file and can be overridden at
+// build time via -ldflags "-X main.appVersion=...".
+var appVersion string
 var appRepository = "https://github.com/ngkyann/scli"
+
+func init() {
+	if strings.TrimSpace(appVersion) == "" {
+		appVersion = strings.TrimPrefix(strings.TrimSpace(embeddedVersion), "v")
+	}
+}
 
 // scope controls which dictionary a management command edits or a run command uses.
 type scope int

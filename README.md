@@ -338,19 +338,21 @@ Repository mặc định: `https://github.com/ngkyann/scli`
 
 ## Phát hành
 
-1. Cập nhật file `Version`.
-2. Tạo tag trùng phiên bản, ví dụ `v0.2.1`.
-3. Push tag lên GitHub.
-4. GitHub Actions build, tạo checksum và publish GitHub Release.
+File `Version` là nguồn phiên bản duy nhất: code Go tự nhúng qua `//go:embed Version`, nên bạn **không cần sửa `appVersion` hay tạo tag thủ công**.
+
+1. Cập nhật file `Version`, ví dụ `0.1.3`.
+2. Commit và push lên nhánh `main`.
+3. GitHub Actions tự chạy test, build, tạo `checksums.txt`, tự tạo tag `v0.1.3`, publish GitHub Release và sinh artifact WinGet manifest (`winget-manifests-v0.1.3`).
 
 ```sh
 # Ví dụ
-echo 0.2.1 > Version
+echo 0.1.3 > Version
 git add Version
-git commit -m "Bump version to 0.2.1"
-git tag v0.2.1
-git push origin main --tags
+git commit -m "Bump version to 0.1.3"
+git push origin main
 ```
+
+Workflow vẫn hỗ trợ tạo tag `v*` thủ công hoặc chạy `workflow_dispatch`, và tự bỏ qua nếu release đó đã tồn tại.
 
 ## Đóng gói WinGet
 

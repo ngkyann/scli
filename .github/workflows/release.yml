@@ -2,37 +2,76 @@ name: Release SCLI
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - "Version"
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-scli
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve version and check release status
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(tr -d '\r\n ' < Version)"
+          VERSION="${VERSION#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid Version '$VERSION'. Expected semantic version such as 0.1.2."
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Version $VERSION"
+            exit 1
+          fi
+          SHOULD_RELEASE=true
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Skipping."
+            SHOULD_RELEASE=false
+          fi
+          IS_STABLE=false
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            IS_STABLE=true
+          fi
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "should_release=$SHOULD_RELEASE"
+            echo "is_stable=$IS_STABLE"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
+        if: steps.meta.outputs.should_release == 'true'
         with:
           go-version: "1.21.x"
           cache: true
       - name: Resolve Go dependencies
+        if: steps.meta.outputs.should_release == 'true'
         run: go mod tidy
       - name: Run tests
+        if: steps.meta.outputs.should_release == 'true'
         run: go test ./...
-      - name: Verify version tag
-        shell: bash
-        run: |
-          VERSION="$(tr -d '\r\n' < Version)"
-          TAG="${GITHUB_REF_NAME#v}"
-          test "$VERSION" = "$TAG" || { echo "Tag $GITHUB_REF_NAME does not match VERSION $VERSION"; exit 1; }
       - name: Build release assets
+        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           mkdir -p dist
           cp public.toml dist/
-          VERSION="$(tr -d '\r\n' < Version)"
+          VERSION="${{ steps.meta.outputs.version }}"
           REPOSITORY="https://github.com/$GITHUB_REPOSITORY"
           build() {
             GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath \
@@ -46,6 +85,7 @@ jobs:
           build darwin amd64
           build darwin arm64
       - name: Package ready-to-run archives
+        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           for binary in dist/scli-*; do
@@ -64,22 +104,29 @@ jobs:
             rm -rf "$stage"
           done
       - name: Generate checksums
+        if: steps.meta.outputs.should_release == 'true'
         run: |
           cd dist
           sha256sum scli-* > checksums.txt
       - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "SCLI $GITHUB_REF_NAME" --generate-notes
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            gh release create "$TAG" dist/* --title "SCLI $TAG" --generate-notes
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" dist/* --title "SCLI $TAG" --generate-notes
+          fi
       - name: Generate Winget manifest
-        id: winget-manifest
+        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.is_stable == 'true'
         shell: pwsh
         run: |
-          ./winget/generate-manifest.ps1
-          $version = (Get-Content -Raw Version).Trim()
-          "version=$version" >> $env:GITHUB_OUTPUT
+          ./winget/generate-manifest.ps1 -Version "${{ steps.meta.outputs.version }}" -ChecksumsFile dist/checksums.txt
       - name: Upload Winget manifest artifact
+        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.is_stable == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: winget-manifests-${{ github.ref_name }}
-          path: winget/manifests/n/ngkyann/scli/${{ steps.winget-manifest.outputs.version }}/
+          name: winget-manifests-${{ steps.meta.outputs.tag }}
+          path: winget/manifests/n/ngkyann/scli/${{ steps.meta.outputs.version }}/

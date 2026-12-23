@@ -474,3 +474,14 @@ func TestUninstallYesFlagAndNoColor(t *testing.T) {
 		}
 	}
 }
+
+func TestAppVersionMatchesVersionFile(t *testing.T) {
+	raw, err := os.ReadFile("Version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimPrefix(strings.TrimSpace(string(raw)), "v")
+	if appVersion != want {
+		t.Fatalf("appVersion = %q, want %q (from Version file)", appVersion, want)
+	}
+}
