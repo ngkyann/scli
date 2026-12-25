@@ -2,261 +2,214 @@
 
 **Định nghĩa một lần. Chạy mọi nơi.**
 
-SCLI biến các chuỗi lệnh shell dài thành shortcut ngắn, giúp chạy tác vụ lặp lại nhất quán trên Windows, macOS và Linux.
+SCLI là công cụ CLI gọn nhẹ (một binary duy nhất, không phụ thuộc nặng) giúp biến các chuỗi lệnh shell dài, lặp đi lặp lại thành shortcut ngắn gọn trên **Windows**, **macOS** và **Linux**.
 
-[Repository](https://github.com/ngkyann/scli) · [GitHub Releases](https://github.com/ngkyann/scli/releases)
+[![Release](https://img.shields.io/github/v/release/ngkyann/scli)](https://github.com/ngkyann/scli/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## Tính năng
+[Repository](https://github.com/ngkyann/scli) · [Releases](https://github.com/ngkyann/scli/releases) · [Báo lỗi](https://github.com/ngkyann/scli/issues)
 
-- Chạy shortcut với cú pháp ngắn gọn.
-- Hỗ trợ Public shortcuts dùng chung và Private shortcuts theo từng project.
-- Placeholder bắt buộc và placeholder có giá trị mặc định.
-- Nhập số hoặc chuỗi có kiểu rõ ràng.
-- Tự phát hiện hoặc cho phép ghi đè shell khi chạy lệnh.
-- Ghi log cho public/private shortcut.
-- Cập nhật binary trực tiếp từ GitHub Releases.
-- Build cross-platform cho Windows, Linux và macOS.
+---
+
+## Điểm nổi bật
+
+- **Cú pháp tối giản:** chạy shortcut ngay bằng `scli <key>`.
+- **Hai tầng từ điển:** `public.toml` dùng chung và `.scli/private.toml` riêng cho từng project (Private tự động override Public).
+- **Bảo toàn cấu hình:** ghi TOML nguyên tử (atomic write), giữ nguyên comment và ví dụ mẫu khi thêm/sửa/xóa shortcut.
+- **Placeholder có kiểu:** `{name}`, `{name=default}`, ép kiểu `NUM(...)` / `STR(...)`, giữ nguyên `${SHELL_VAR}`, hỗ trợ `--skip`.
+- **Nhận dạng shell chuẩn xác:** dò ngược tiến trình cha thật (`powershell.exe`, `pwsh.exe`, `cmd.exe`, Git `bash.exe`, `zsh`, `fish`, `nu`) thay vì đoán qua biến môi trường.
+- **Cài đặt sạch trên Windows:** bộ cài MSI (WiX, per-user, không cần Admin/UAC) và lệnh `scli install` ghi trực tiếp `HKCU\Environment\Path` (giữ `REG_EXPAND_SZ`, xác minh lại và phát `WM_SETTINGCHANGE`).
+- **Chuẩn CLI hiện đại:** màu ANSI tự tắt theo TTY/`NO_COLOR`, help riêng cho từng lệnh và shortcut, gợi ý khi gõ sai (Levenshtein), `--json` cho `list`/`which`/`log`/`doctor`, Tab completion động cho 4 shell.
+- **Cập nhật an toàn:** `scli update` so sánh SemVer (chống hạ cấp) và xác thực SHA256 qua `checksums.txt`.
+
+> SCLI không tự cài đặt các công cụ được gọi bên trong shortcut (ví dụ: Git, Go, Flutter, Docker).
+
+---
 
 ## Cài đặt
 
-Tải gói ZIP phù hợp từ [GitHub Releases](https://github.com/ngkyann/scli/releases) và giải nén. Gói đã có sẵn executable tên `scli` (Windows: `scli.exe`) cùng `public.toml` mặc định, nên có thể chạy ngay mà không cần cấu hình thêm.
-
-### Windows
-
-CMD:
-
-```bat
-scli.exe version
-```
-
-PowerShell:
-
-```powershell
-.\scli.exe version
-```
-
-Nếu chưa thêm thư mục chứa SCLI vào `PATH`, hãy chạy lại lệnh cài PATH ở trên trong PowerShell tại thư mục giải nén.
-
-## Cài đặt trên Windows
-
-### Qua WinGet
-
-Sau khi manifest được publish lên winget-pkgs:
+### 1. Windows — WinGet (khuyên dùng sau khi gói được duyệt)
 
 ```powershell
 winget install ngkyann.scli
 scli version
 ```
 
-Hoặc cài manifest local trong repository:
+### 2. Windows — Bộ cài MSI (per-user, không cần quyền Admin)
 
-```powershell
-winget settings --enable LocalManifestFiles
-winget install --manifest winget/manifests/n/ngkyann/scli/0.1.0
-```
+Tải `scli-windows-amd64.msi` hoặc `scli-windows-arm64.msi` từ [GitHub Releases](https://github.com/ngkyann/scli/releases) và chạy cài đặt.
 
-### Tự động thêm PATH sau khi tải binary thủ công
+- Cài vào `%LOCALAPPDATA%\Programs\scli\`.
+- Kèm sẵn `public.toml` mặc định và **tự giữ nguyên** file này khi nâng cấp hoặc gỡ.
+- Tự động thêm thư mục cài vào User `PATH` (và tự gỡ khi uninstall).
 
-Giải nén gói Windows rồi chạy shortcut mẫu:
+> Khi cài qua MSI hoặc WinGet, nên nâng cấp bằng `winget upgrade ngkyann.scli` (hoặc cài file `.msi` mới) để Windows Installer đồng bộ phiên bản.
 
-```powershell
-.\scli.exe hello
-```
+### 3. Windows — Gói ZIP / Portable
 
-Muốn gọi `scli` từ thư mục bất kỳ, mở PowerShell tại thư mục giải nén và chạy:
+Giải nén gói ZIP từ [GitHub Releases](https://github.com/ngkyann/scli/releases) (gồm `scli.exe` và `public.toml`), mở terminal tại thư mục đó rồi chạy:
 
 ```powershell
 .\scli.exe install
 ```
 
-Lệnh thêm thư mục chứa executable vào PATH của user; mở terminal mới để PATH mới có hiệu lực.
+`scli install` sẽ thêm thư mục hiện tại vào User `PATH` (bảo toàn `REG_EXPAND_SZ`), xác minh Registry, phát `WM_SETTINGCHANGE`, cảnh báo nếu có `scli` cũ/symlink hỏng đang chặn trong `PATH`, và in đúng **1 dòng lệnh refresh `PATH`** theo shell hiện tại để dùng ngay mà không cần mở terminal mới.
 
-### Cài thủ công
-
-Nếu tải riêng file `.exe` thay vì gói ZIP, đặt `scli.exe` cạnh `public.toml` rồi chạy:
-
-```powershell
-.\scli.exe version
-```
-
-Nếu chưa thêm vào PATH, hãy chạy lại lệnh cài PATH ở trên trong PowerShell tại thư mục giải nén.
-
-### macOS và Linux
+### 4. macOS và Linux
 
 ```sh
 chmod +x scli
 ./scli version
 ```
 
-Có thể đổi tên binary thành `scli` và thêm thư mục chứa binary vào `PATH`.
+Di chuyển `scli` (cùng `public.toml`) vào một thư mục trong `PATH`, ví dụ `~/.local/bin` hoặc `/usr/local/bin`.
 
-SCLI không tự cài đặt các công cụ được shortcut gọi tới, ví dụ Git, Flutter hoặc Go.
+---
 
 ## Bắt đầu nhanh
 
 ```sh
+# Chạy shortcut mẫu
 scli hello
 
+# Thêm và chạy shortcut đơn giản
 scli add gs='git status'
 scli gs
 
+# Placeholder bắt buộc
 scli add gc='git add -A && git commit -m "{msg}"'
 scli gc msg="fix bug"
 
+# Placeholder có giá trị mặc định
 scli add gp='git push origin {branch=main}'
 scli gp
 scli gp branch=feature-x
+scli gp --skip
 ```
 
-## Cú pháp
+---
+
+## Cú pháp & phạm vi
 
 ```text
 scli [--public|--private] [--no-color] <lệnh> [flag] [tham số]
 ```
 
-Phạm vi và cờ toàn cục đặt ngay sau `scli`:
+| Cờ                           | Ý nghĩa                                 |
+| ---------------------------- | --------------------------------------- |
+| `-g`, `--public`, `--global` | Chỉ thao tác trên Public                |
+| `-p`, `--private`            | Chỉ thao tác trên Private               |
+| `--no-color`                 | Tắt màu ANSI (hoặc đặt biến `NO_COLOR`) |
 
-| Cờ                           | Phạm vi / Tác dụng              |
-| ---------------------------- | ------------------------------- |
-| `-g`, `--public`, `--global` | Chỉ Public                      |
-| `-p`, `--private`            | Chỉ Private                     |
-| `--no-color`                 | Tắt màu ANSI (hoặc `NO_COLOR`)  |
+Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi mới tới **Public**.
 
-Nếu không chọn phạm vi, SCLI tìm Private trước rồi tìm Public.
+---
 
-## Quản lý shortcut
+## Danh sách lệnh
 
-| Lệnh                         | Ý nghĩa                                                    |
-| ---------------------------- | ---------------------------------------------------------- |
-| `scli version`               | Hiển thị phiên bản                                         |
-| `scli update [--check]`      | Kiểm tra/cập nhật từ GitHub Releases (xác thực SHA256)     |
-| `scli uninstall [-y]`        | Gỡ SCLI (có xác nhận, `-y`/`--yes` để bỏ hỏi)              |
-| `scli doctor [--json]`       | Kiểm tra PATH, shell, editor, tính hợp lệ dict và log      |
-| `scli completion <shell>`    | Tạo script Tab completion (`bash`, `zsh`, `fish`, `powershell`) |
-| `scli help [lệnh]`           | Hiển thị hướng dẫn tổng quan hoặc chi tiết từng lệnh       |
-| `scli init`                  | Tạo `.scli/private.toml` tại project hiện tại              |
-| `scli add k=v`               | Thêm shortcut, báo lỗi nếu key đã tồn tại                  |
-| `scli set [-y] k=v`          | Ghi đè shortcut (có xác nhận, `-y`/`--yes` để bỏ hỏi)      |
-| `scli edit <key>`            | Sửa shortcut tương tác                                     |
-| `scli rn old = new`          | Đổi tên shortcut                                           |
-| `scli rm <key>`              | Xóa shortcut                                               |
-| `scli list [-v|-e] [--json]` | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở dict          |
-| `scli which [--json] <key>`  | Xem scope, file nguồn, lệnh gốc và placeholder của key     |
-| `scli log`                   | Xem log (`-n/--lines N`, `-c`, `-e [-o FILE]`, `--json`)   |
-| `scli install`               | Thêm thư mục SCLI vào PATH trên Windows                    |
+| Lệnh                         | Mô tả                                                            |
+| ---------------------------- | ---------------------------------------------------------------- |
+| `scli version`               | Hiển thị phiên bản (`-V`, `--version`)                           |
+| `scli help [lệnh]`           | Hướng dẫn tổng quan hoặc chi tiết từng lệnh (`-h`, `--help`)     |
+| `scli init`                  | Tạo `.scli/private.toml` trong project hiện tại                  |
+| `scli add k=v`               | Thêm shortcut mới (báo lỗi nếu key đã tồn tại)                   |
+| `scli set [-y] k=v`          | Thêm hoặc ghi đè shortcut (`-y`/`--yes` để bỏ qua xác nhận)      |
+| `scli edit <key>`            | Sửa lệnh của shortcut theo chế độ tương tác                      |
+| `scli rn old = new`          | Đổi tên shortcut                                                 |
+| `scli rm <key>`              | Xóa shortcut                                                     |
+| `scli list [-v|-e] [--json]` | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở file dict           |
+| `scli which [--json] <key>`  | Xem scope, file nguồn, lệnh gốc, placeholder và override         |
+| `scli log`                   | Xem log (`-n/--lines N`, `-c`, `-e [-o FILE\|PATH=FILE]`, `--json`) |
+| `scli doctor [--json]`       | Kiểm tra PATH, symlink hỏng, shell, editor, TOML và log          |
+| `scli completion <shell>`    | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`)   |
+| `scli install`               | Thêm thư mục SCLI vào User `PATH` trên Windows                   |
+| `scli update [--check]`      | Kiểm tra hoặc cập nhật từ GitHub Releases (xác thực SHA256)      |
+| `scli uninstall [-y]`        | Gỡ binary, `public.toml`, `log.txt` (và xóa khỏi User `PATH`)    |
 
-```sh
-scli init
-scli -p add deploy='./scripts/deploy.sh production'
-scli deploy
-scli -g deploy
-scli list -v
-```
+> Bạn cũng có thể chạy `scli <key> --help` để xem lệnh gốc và danh sách placeholder của một shortcut cụ thể.
+
+---
 
 ## Public và Private
 
-### Public
+- **Public:** lưu tại `public.toml` cạnh executable.
+  ```toml
+  hello = 'echo Xin chao, day la scli!'
+  check = 'go test ./...'
+  ```
+- **Private:** lưu tại `.scli/private.toml` tại thư mục hiện tại hoặc thư mục cha gần nhất.
+  ```sh
+  scli init
+  scli -p add deploy='./scripts/deploy.sh production'
+  scli deploy     # chạy bản private (override public nếu trùng key)
+  scli -g deploy  # ép chạy bản public
+  ```
 
-Public shortcut được lưu trong `public.toml` cạnh binary.
+---
 
-```toml
-hello = 'echo Xin chao, day la scli!'
-check = 'go test ./...'
-```
+## Placeholder & chạy thử
 
-### Private
+| Cú pháp        | Hành vi                                             |
+| -------------- | --------------------------------------------------- |
+| `{name}`       | Bắt buộc nhập (hoặc truyền `name=...`)              |
+| `{name=value}` | Dùng `value` khi bỏ trống hoặc khi truyền `--skip`  |
+| `${ENV_VAR}`   | Được giữ nguyên cho shell xử lý                     |
+| `NUM(1180)`    | Ép kiểu số (hỗ trợ dấu phẩy `12,9` → `12.9`; từ chối `NaN`/`Inf`/`_`) |
+| `STR(text)`    | Giữ nguyên chuỗi bên trong                          |
 
-Private shortcut được lưu trong `.scli/private.toml` tại project hoặc thư mục cha gần nhất.
+Flag khi chạy shortcut:
 
-```sh
-scli init
-scli -p add deploy='./scripts/deploy.sh production'
-```
+| Flag           | Hành vi                                                 |
+| -------------- | ------------------------------------------------------- |
+| `-s`, `--show` | Chỉ in lệnh gốc, không chạy và không ghi log            |
+| `-t`, `--test` | Thay placeholder và in lệnh hoàn chỉnh, không chạy      |
+| `--skip`       | Không hỏi tương tác, dùng giá trị mặc định              |
 
-Khi key trùng nhau, Private shortcut override Public shortcut trong project đó.
+---
 
-## Placeholder
+## Shell, Editor & Môi trường
 
-```toml
-gc = 'git add -A && git commit -m "{msg}"'
-gp = 'git push origin {branch=main}'
-```
-
-| Cú pháp        | Hành vi                                       |
-| -------------- | --------------------------------------------- |
-| `{name}`       | Bắt buộc người dùng nhập                      |
-| `{name=value}` | Dùng giá trị mặc định khi người dùng bỏ trống |
-| `NUM(1180)`    | Ép giá trị nhập thành số                      |
-| `NUM(12.9)`    | Ép giá trị nhập thành số thập phân            |
-| `STR(text)`    | Giữ giá trị nhập dưới dạng chuỗi              |
-| `--skip`       | Bỏ prompt và dùng giá trị mặc định            |
-
-```sh
-scli gc msg="fix bug"
-scli gp branch=feature-x
-scli gp --skip
-```
-
-Các flag chạy shortcut:
-
-| Flag           | Hành vi                                       |
-| -------------- | --------------------------------------------- |
-| `-s`, `--show` | Chỉ hiển thị lệnh gốc                         |
-| `-t`, `--test` | Thay placeholder và hiển thị lệnh, không chạy |
-| `--skip`       | Dùng giá trị mặc định cho placeholder         |
-
-## Shell và editor
-
-SCLI tự phát hiện shell theo môi trường:
-
-- Windows: Git Bash, CMD hoặc PowerShell.
-- Unix: shell trong biến `SHELL`, mặc định `/bin/sh`.
-
-Ghi đè shell bằng biến môi trường:
+SCLI tự dò **tiến trình shell cha** đang gọi nó. Khi cần ghi đè thủ công:
 
 ```powershell
-$env:SCLI_SHELL = "powershell"
+$env:SCLI_SHELL = "powershell"       # cmd, powershell, pwsh, bash, zsh, sh, fish, nu hoặc đường dẫn
+$env:SCLI_EDITOR = "code --wait"     # fallback về EDITOR, notepad (Windows), nano/vi (Unix)
 ```
 
-```sh
-export SCLI_SHELL=bash
-```
+| Biến môi trường       | Ý nghĩa                                      |
+| --------------------- | -------------------------------------------- |
+| `SCLI_SHELL`          | Ghi đè shell thực thi shortcut               |
+| `SCLI_EDITOR`         | Ghi đè editor cho `scli list -e`             |
+| `EDITOR`              | Fallback khi chưa đặt `SCLI_EDITOR`          |
+| `NO_COLOR`            | Tắt màu ANSI (hoặc `SCLI_NO_COLOR`)          |
+| `GITHUB_TOKEN`        | Tránh giới hạn tốc độ API khi `scli update`  |
+| `SCLI_REPOSITORY_URL` | Ghi đè GitHub repository cho `scli update`   |
+| `SCLI_REPOSITORY`     | Fallback dạng `owner/repo`                   |
+| `SCLI_VERSION`        | Ghi đè phiên bản khi build (ưu tiên hơn `Version`) |
 
-Giá trị được hỗ trợ: `cmd`, `powershell`, `bash`, `zsh`, `sh`, `fish` hoặc đường dẫn shell.
+---
 
-Ghi đè editor:
-
-```powershell
-$env:SCLI_EDITOR = "code --wait"
-```
-
-```sh
-export SCLI_EDITOR="code --wait"
-```
-
-`EDITOR` vẫn được hỗ trợ làm fallback tương thích.
-
-## Logging
+## Logging & Exit code
 
 - Public log: `log.txt` cạnh `public.toml`.
 - Private log: `.scli/log.txt` (xem bằng `scli -p log`).
-- `scli log -n N` (hoặc `--lines N`) hiển thị N dòng cuối.
-- `scli log --json` xuất log dạng JSON (kết hợp được với `-n`).
-- `scli log -c` xóa log.
-- `scli log -e` export log (`-o <file>` hoặc `PATH=<file>`).
-- `-t`, `--test`, `-s`, `--show`, `list`, `which`, `doctor` và `help` không ghi log.
+- Lệnh đa dòng được escape tự động để không phá vỡ cấu trúc dòng của log.
+- `-s`, `--show`, `-t`, `--test`, `list`, `which`, `doctor`, `completion` và `help` không ghi log.
+- Exit code `2` dành cho lỗi của SCLI; khi chạy shortcut, exit code của shell được giữ nguyên.
 
 ```sh
-scli log
 scli log -n 20
 scli log -n 10 --json
-scli log -c
-scli log -e
 scli log -e -o ./scli-log.txt
 scli log -e PATH=./scli-log.txt
+scli log -c
 ```
 
-## Shell completion
+---
+
+## Shell completion (Tab)
+
+Completion hoạt động động (tự nhận shortcut mới thêm, tôn trọng `-p`/`-g`, gợi ý cả tên `placeholder=`):
 
 ```powershell
 # PowerShell ($PROFILE)
@@ -274,177 +227,115 @@ eval "$(scli completion zsh)"
 scli completion fish > ~/.config/fish/completions/scli.fish
 ```
 
-Exit code `2` dành cho lỗi của SCLI. Khi chạy shortcut, exit code của shell được giữ nguyên.
-
-## Kiểm tra
-
-Chạy toàn bộ test:
-
-```sh
-scli check
-go test -v ./...
-```
-
-Hoặc build package:
-
-```sh
-go build ./...
-```
+---
 
 ## Build từ source
 
-Yêu cầu Go 1.21 trở lên.
-
-### Windows PowerShell
+Yêu cầu Go 1.21 trở lên (khuyến nghị Go 1.22+). File `Version` là **nguồn phiên bản duy nhất** (tự nhúng qua `//go:embed Version`).
 
 ```powershell
+# Windows (PowerShell)
 .\build-windows.ps1
-.\scli.exe version
-```
 
-### Windows CMD
-
-```bat
+# Windows (CMD)
 build-windows.bat
-scli.exe version
+
+# Build đa nền tảng (Windows, Linux, macOS × amd64/arm64)
+.\build.ps1   # hoặc ./build.sh trên macOS/Linux
+
+# Chạy kiểm thử
+go test -v ./...
 ```
 
-### macOS hoặc Linux
-
-```sh
-chmod +x build.sh
-./build.sh
-```
-
-Script build chạy `go mod tidy`, `go test ./...` và tạo binary cho các nền tảng:
-
-- Windows amd64 và arm64
-- Linux amd64 và arm64
-- macOS amd64 và arm64
-
-## Biến môi trường build
-
-| Biến                  | Ý nghĩa                                         |
-| --------------------- | ----------------------------------------------- |
-| `SCLI_VERSION`        | Ghi đè phiên bản trong binary                   |
-| `SCLI_REPOSITORY_URL` | URL GitHub dùng cho tính năng cập nhật          |
-| `SCLI_REPOSITORY`     | Fallback dạng `owner/repo`                      |
-| `VERSION`             | Fallback ghi đè phiên bản cho script PowerShell |
-| `VERSION_OVERRIDE`    | Fallback ghi đè phiên bản cho `build.sh`        |
-| `SCLI_SHELL`          | Ghi đè shell khi chạy shortcut                  |
-| `SCLI_EDITOR`         | Ghi đè editor khi sửa/lấy danh sách             |
-
-Repository mặc định: `https://github.com/ngkyann/scli`
-
-## Phát hành
-
-File `Version` là nguồn phiên bản duy nhất: code Go tự nhúng qua `//go:embed Version`, nên bạn **không cần sửa `appVersion` hay tạo tag thủ công**.
-
-1. Cập nhật file `Version`, ví dụ `0.1.3`.
-2. Commit và push lên nhánh `main`.
-3. GitHub Actions tự chạy test, build, tạo `checksums.txt`, tự tạo tag `v0.1.3`, publish GitHub Release và sinh artifact WinGet manifest (`winget-manifests-v0.1.3`).
-
-```sh
-# Ví dụ
-echo 0.1.3 > Version
-git add Version
-git commit -m "Bump version to 0.1.3"
-git push origin main
-```
-
-Workflow vẫn hỗ trợ tạo tag `v*` thủ công hoặc chạy `workflow_dispatch`, và tự bỏ qua nếu release đó đã tồn tại.
-
-## Đóng gói MSI (WiX) và WinGet
-
-### Build bộ cài `.msi` bằng WiX Toolset (per-user, không cần Admin/UAC)
-
-Bộ cài MSI cài đặt `scli.exe`, `public.toml` (giữ nguyên khi nâng cấp) và `LICENSE.txt` vào `%LOCALAPPDATA%\Programs\scli\`, đồng thời tự động thêm/gỡ thư mục này trong User `PATH`.
+### Build bộ cài MSI bằng WiX Toolset v7
 
 ```powershell
-# Cài WiX CLI nếu chưa có:
-dotnet tool install --global wix
+dotnet tool install --global wix --version 7.0.1
+wix eula accept wix7
 
-# Build MSI cho cả x64 và arm64 (xuất vào dist/ cùng msi-metadata.json):
+# Xuất scli-windows-amd64.msi, scli-windows-arm64.msi và msi-metadata.json vào dist/
 .\installer\build-msi.ps1
 ```
 
-### Tự động gửi lên `microsoft/winget-pkgs`
+---
 
-Workflow [.github/workflows/release.yml](.github/workflows/release.yml) tự động:
-1. Build binary đa nền tảng + gói `.zip` + test (`build-cross`).
-2. Build `scli-windows-amd64.msi` & `scli-windows-arm64.msi` bằng WiX và xuất `msi-metadata.json` chứa `ProductCode`/`UpgradeCode` (`build-msi`).
-3. Tạo `checksums.txt`, publish GitHub Release và sinh 4 file manifest WinGet (`en-US` + `vi-VN`, `InstallerType: wix`, `Scope: user`) (`release`).
-4. Validate bằng `winget validate` và tự mở PR lên `microsoft/winget-pkgs` nếu repo có secret `WINGET_TOKEN` (`winget-submit`).
+## Phát hành & tự động gửi lên `microsoft/winget-pkgs`
 
-Để bật tự động gửi PR lên `microsoft/winget-pkgs`, vào **GitHub → Settings → Secrets and variables → Actions → New repository secret**:
-- **Name:** `WINGET_TOKEN`
-- **Value:** GitHub classic Personal Access Token có quyền `public_repo`.
+Chỉ cần sửa file **`Version`** và push lên nhánh `main`:
 
-Nếu chạy thủ công trên máy:
+```sh
+echo 0.1.4 > Version
+git add Version
+git commit -m "chore: release 0.1.4"
+git push origin main
+```
+
+Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) tự chạy 5 job tuần tự (cũng hỗ trợ push tag `v*` thủ công và `workflow_dispatch`):
+
+1. **`prepare`** — đọc `Version`, kiểm tra SemVer, bỏ qua nếu release đã tồn tại.
+2. **`build-cross`** — `go mod verify`, `go test ./...`, build 6 binary và gói `.zip`.
+3. **`build-msi`** — build MSI `x64` và `arm64` bằng WiX v7 trên `windows-latest`, trích `ProductCode`/`UpgradeCode` ra `msi-metadata.json`.
+4. **`release`** — tạo `checksums.txt`, tự tạo tag `v<VERSION>`, publish GitHub Release và sinh 4 file manifest WinGet (`InstallerType: wix`, `Scope: user`, locale `en-US` + `vi-VN`).
+5. **`winget-submit`** — kiểm tra bằng `winget validate`, và nếu đã đặt secret `WINGET_TOKEN` (classic PAT có quyền `public_repo`) sẽ tự mở PR lên `microsoft/winget-pkgs`.
+
+Thao tác WinGet thủ công (khi cần):
 
 ```powershell
-# Tạo manifest từ dist/ hoặc GitHub Release (tự nhận MSI nếu có msi-metadata.json):
 .\winget\generate-manifest.ps1
-
-# Chỉ validate:
 .\winget\publish-to-winget.ps1 -ValidateOnly -SkipInstallTest
-
-# Validate + submit PR:
 .\winget\publish-to-winget.ps1 -Submit
 ```
 
-> Lưu ý: Nếu cài `scli` qua MSI hoặc WinGet, nên nâng cấp bằng `winget upgrade ngkyann.scli` (hoặc cài file `.msi` mới) để Windows Installer đồng bộ phiên bản.
+---
+
+## Gỡ cài đặt
+
+- **Cài qua WinGet:** `winget uninstall ngkyann.scli`
+- **Cài qua MSI:** gỡ trong *Settings → Apps → Installed apps → SCLI* (giữ nguyên `public.toml` người dùng).
+- **Cài portable / ZIP:**
+  ```sh
+  scli uninstall      # hỏi xác nhận (y/N)
+  scli uninstall -y   # bỏ qua xác nhận
+  ```
+  Thao tác gỡ không tự xóa các file `.scli/private.toml` trong từng project.
+
+---
 
 ## Cấu trúc dự án
 
 ```text
 scli/
-├── main.go
-├── dict.go
-├── commands.go
-├── runner.go
-├── lifecycle.go
-├── doctor.go
-├── completion.go
-├── style.go
-├── main_test.go
-├── improvements_test.go
+├── main.go              # Entrypoint, điều phối lệnh, help và //go:embed Version
+├── dict.go              # Đọc/ghi TOML nguyên tử, bảo toàn comment, validate key
+├── commands.go          # add, set, edit, rn, rm, list, which, log, JSON output
+├── runner.go            # Tra cứu, placeholder, normalizeInput, phát hiện shell/editor
+├── shell_windows.go     # Dò tiến trình cha Win32 & ưu tiên Git Bash thật
+├── shell_other.go       # Dò tiến trình cha trên Linux (/proc) & fallback Unix
+├── lifecycle.go         # update (SemVer + SHA256), uninstall, install, path merge
+├── path_windows.go      # Cập nhật HKCU\Environment\Path (REG_EXPAND_SZ + WM_SETTINGCHANGE)
+├── path_other.go        # Stub PATH cho nền tảng non-Windows
+├── doctor.go            # Chẩn đoán PATH, symlink hỏng, shell, editor, dict, log
+├── completion.go        # Tab completion (bash/zsh/fish/powershell) & __complete
+├── style.go             # Màu ANSI theo TTY/NO_COLOR, căn cột động, Levenshtein
+├── main_test.go         # Test suite gốc
+├── improvements_test.go # Test suite mở rộng
 ├── installer/
-│   ├── scli.wxs
-│   └── build-msi.ps1
+│   ├── scli.wxs         # Định nghĩa WiX v7 per-user MSI
+│   └── build-msi.ps1    # Script build MSI và trích msi-metadata.json
 ├── winget/
 │   ├── generate-manifest.ps1
 │   ├── publish-to-winget.ps1
 │   └── manifests/
-├── go.mod
-├── go.sum
+├── build.ps1 / build-windows.ps1 / build-windows.bat / build.sh
+├── .github/workflows/release.yml
 ├── Version
 ├── public.toml
-├── build.ps1
-├── build-windows.ps1
-├── build-windows.bat
-├── build.sh
 ├── LICENSE
-├── README.md
-└── .github/workflows/release.yml
+└── README.md
 ```
+
+---
 
 ## License
 
-SCLI được phát hành theo [MIT License](LICENSE).
-
-## Gỡ cài đặt
-
-Chạy:
-
-```sh
-scli uninstall
-```
-
-SCLI sẽ hỏi xác nhận trước khi gỡ:
-
-```text
-Bạn có chắc muốn gỡ SCLI khỏi máy? (y/N):
-```
-
-Chỉ cần trả lời `y` hoặc `yes` để tiếp tục. Trên Windows, binary và public files được gỡ sau khi tiến trình SCLI thoát. Private shortcut trong các project `.scli/private.toml` không bị xóa tự động.
+Phát hành theo [MIT License](LICENSE) — © 2026 ngkyann.

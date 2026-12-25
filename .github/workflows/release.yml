@@ -136,6 +136,7 @@ jobs:
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           wix --version
+          wix eula accept wix7
       - name: Build Windows MSI installers (x64 and arm64)
         shell: pwsh
         env:
