@@ -1,0 +1,61 @@
+//go:build !windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+const maxProcessParentWalkDepth = 16
+
+func detectParentShell() (string, []string, bool) {
+	if runtime.GOOS != "linux" {
+		return "", nil, false
+	}
+	pid := os.Getppid()
+	visited := make(map[int]bool, maxProcessParentWalkDepth)
+	for depth := 0; depth < maxProcessParentWalkDepth && pid > 1; depth++ {
+		if visited[pid] {
+			break
+		}
+		visited[pid] = true
+
+		pidDir := filepath.Join("/proc", strconv.Itoa(pid))
+		comm := ""
+		if target, err := os.Readlink(filepath.Join(pidDir, "exe")); err == nil && target != "" {
+			comm = strings.TrimSuffix(target, " (deleted)")
+		} else if data, err := os.ReadFile(filepath.Join(pidDir, "comm")); err == nil {
+			comm = strings.TrimSpace(string(data))
+		}
+		if args, matched := matchKnownShellArgs(comm); matched {
+			return comm, args, true
+		}
+		statData, err := os.ReadFile(filepath.Join(pidDir, "stat"))
+		if err != nil {
+			break
+		}
+		// In /proc/<pid>/stat, comm is enclosed in parentheses; ppid is the 2nd field after ')'.
+		closeIdx := strings.LastIndexByte(string(statData), ')')
+		if closeIdx < 0 || closeIdx+2 >= len(statData) {
+			break
+		}
+		fields := strings.Fields(string(statData[closeIdx+2:]))
+		if len(fields) < 2 {
+			break
+		}
+		ppid, err := strconv.Atoi(fields[1])
+		if err != nil {
+			break
+		}
+		pid = ppid
+	}
+	return "", nil, false
+}
+
+func gitBashFallback() string {
+	return ""
+}

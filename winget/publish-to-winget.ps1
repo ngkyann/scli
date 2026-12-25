@@ -2,8 +2,10 @@
 param(
     [string]$Version,
     [switch]$ValidateOnly,
+    [switch]$SkipInstallTest,
     [switch]$Submit,
-    [string]$Token
+    [string]$Token,
+    [string]$PrTitle
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,20 +24,25 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw "winget is not available in PATH. Run this script on Windows with App Installer installed."
 }
 
-Write-Host "Enabling local manifest installation..."
-winget settings --enable LocalManifestFiles
-
 Write-Host "Validating manifest: $ManifestDir"
 winget validate --manifest $ManifestDir
 if ($LASTEXITCODE -ne 0) {
     throw "winget validate failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Testing local manifest installation..."
-winget install --manifest $ManifestDir --accept-package-agreements --accept-source-agreements --disable-interactivity
+if (-not $SkipInstallTest) {
+    Write-Host "Enabling local manifest installation..."
+    winget settings --enable LocalManifestFiles
+
+    Write-Host "Testing local manifest installation..."
+    winget install --manifest $ManifestDir --accept-package-agreements --accept-source-agreements --disable-interactivity
+    if ($LASTEXITCODE -ne 0) {
+        throw "winget local install test failed with exit code $LASTEXITCODE"
+    }
+}
 
 if ($ValidateOnly) {
-    Write-Host "Validation and local manifest test completed."
+    Write-Host "Validation completed."
     exit 0
 }
 
@@ -45,10 +52,13 @@ if (-not $Submit) {
 }
 
 if (-not (Get-Command wingetcreate -ErrorAction SilentlyContinue)) {
-    throw "wingetcreate is not installed. Install with: dotnet tool install --global Microsoft.WingetCreate"
+    throw "wingetcreate is not installed. Install with: winget install Microsoft.WingetCreate (or: dotnet tool install --global Microsoft.WingetCreate)"
 }
 
 $submitArgs = @('submit', $ManifestDir)
+if ($PrTitle) {
+    $submitArgs += @('--prtitle', $PrTitle)
+}
 if ($Token) {
     $submitArgs += @('--token', $Token)
 }

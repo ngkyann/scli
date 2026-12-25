@@ -382,29 +382,29 @@ func validateKey(key string) error {
 	return nil
 }
 
+var systemCommands = map[string]bool{
+	"cd": true, "chdir": true, "dir": true, "ls": true, "pwd": true,
+	"echo": true, "type": true, "copy": true, "move": true, "del": true,
+	"erase": true, "ren": true, "rename": true, "mkdir": true, "md": true,
+	"rmdir": true, "rd": true, "cls": true, "clear": true, "exit": true,
+	"set": true, "export": true, "alias": true, "unalias": true, "where": true,
+	"which": true, "help": true, "history": true, "pushd": true, "popd": true,
+	"for": true, "if": true, "call": true, "start": true, "title": true,
+	"ver": true, "vol": true, "pause": true, "prompt": true, "shift": true,
+	"source": true, "test": true, "select": true, "time": true,
+	"cat": true, "grep": true, "find": true, "sed": true, "awk": true,
+	"git": true, "go": true, "python": true, "python3": true, "node": true,
+	"npm": true, "docker": true, "curl": true, "wget": true, "ssh": true,
+	"scp": true, "tar": true, "zip": true, "unzip": true, "chmod": true,
+	"sudo": true, "make": true, "cmake": true, "code": true,
+	"scli":    true,
+	"version": true, "update": true, "uninstall": true, "install": true, "init": true, "add": true,
+	"edit": true, "rn": true, "rm": true,
+	"list": true, "log": true, "doctor": true, "completion": true,
+}
+
 func isSystemCommand(key string) bool {
-	k := strings.ToLower(key)
-	builtins := map[string]bool{
-		"cd": true, "chdir": true, "dir": true, "ls": true, "pwd": true,
-		"echo": true, "type": true, "copy": true, "move": true, "del": true,
-		"erase": true, "ren": true, "rename": true, "mkdir": true, "md": true,
-		"rmdir": true, "rd": true, "cls": true, "clear": true, "exit": true,
-		"set": true, "export": true, "alias": true, "unalias": true, "where": true,
-		"which": true, "help": true, "history": true, "pushd": true, "popd": true,
-		"for": true, "if": true, "call": true, "start": true, "title": true,
-		"ver": true, "vol": true, "pause": true, "prompt": true, "shift": true,
-		"source": true, "test": true, "select": true, "time": true,
-		"cat": true, "grep": true, "find": true, "sed": true, "awk": true,
-		"git": true, "go": true, "python": true, "python3": true, "node": true,
-		"npm": true, "docker": true, "curl": true, "wget": true, "ssh": true,
-		"scp": true, "tar": true, "zip": true, "unzip": true, "chmod": true,
-		"sudo": true, "make": true, "cmake": true, "code": true,
-		"scli":    true,
-		"version": true, "update": true, "uninstall": true, "install": true, "init": true, "add": true,
-		"edit": true, "rn": true, "rm": true,
-		"list": true, "log": true, "doctor": true, "completion": true,
-	}
-	return builtins[k]
+	return systemCommands[strings.ToLower(key)]
 }
 
 func parseAssignment(arg string) (string, string, bool) {

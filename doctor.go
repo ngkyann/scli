@@ -44,24 +44,35 @@ func (a *app) doctor(args []string) int {
 	add("Version", "ok", fmt.Sprintf("scli %s (%s/%s)", appVersion, runtime.GOOS, runtime.GOARCH))
 	add("Binary", "info", a.exe)
 
-	// 2. Binary directory in PATH.
+	// 2. Shell detection (reused for PATH refresh hint).
+	shell, shellArgs, shellSrc := detectShellWithSource()
+
+	// 3. Binary directory in PATH & shadowing check.
 	exeDir := filepath.Clean(filepath.Dir(a.exe))
+	shadowNote := ""
+	if other, broken, shadowed := findShadowingBinary(a.exe); shadowed {
+		if broken {
+			shadowNote = fmt.Sprintf(" — CẢNH BÁO symlink hỏng đang chặn \"scli\": %s", other)
+		} else {
+			shadowNote = fmt.Sprintf(" — lưu ý \"scli\" đang trỏ tới %s", other)
+		}
+	}
 	if dirInPATH(exeDir) {
-		add("PATH", "ok", exeDir+" đã có trong PATH")
+		if shadowNote != "" {
+			add("PATH", "warn", exeDir+" có trong PATH"+shadowNote)
+		} else {
+			add("PATH", "ok", exeDir+" đã có trong PATH")
+		}
+	} else if runtime.GOOS == "windows" && isDirInWindowsUserPath(exeDir) {
+		add("PATH", "warn", fmt.Sprintf("%s đã có trong User PATH (Registry) nhưng terminal này chưa nạp; chạy: %s%s", exeDir, formatRefreshPathCommand(shell, exeDir), shadowNote))
 	} else {
 		tip := "thêm vào biến môi trường PATH để gọi scli từ mọi nơi"
 		if runtime.GOOS == "windows" {
 			tip = `chạy "scli install" để thêm vào PATH người dùng`
 		}
-		add("PATH", "warn", fmt.Sprintf("%s chưa có trong PATH (%s)", exeDir, tip))
+		add("PATH", "warn", fmt.Sprintf("%s chưa có trong PATH (%s)%s", exeDir, tip, shadowNote))
 	}
 
-	// 3. Shell detection.
-	shell, shellArgs := detectShell()
-	shellSrc := "tự phát hiện"
-	if strings.TrimSpace(os.Getenv("SCLI_SHELL")) != "" {
-		shellSrc = "SCLI_SHELL"
-	}
 	if executableExists(shell) {
 		add("Shell", "ok", fmt.Sprintf("%s %s (%s)", shell, strings.Join(shellArgs, " "), shellSrc))
 	} else {
@@ -99,8 +110,9 @@ func (a *app) doctor(args []string) int {
 		}
 	}
 
-	// 6. Private dictionary.
-	if privPath, ok := a.privatePath(); !ok {
+	// 6. Private dictionary (resolve once and reuse for log check).
+	privPath, hasPriv := a.privatePath()
+	if !hasPriv {
 		add("Private dict", "info", `chưa khởi tạo trong thư mục hiện tại hoặc thư mục cha (dùng "scli init" nếu cần)`)
 	} else if _, err := os.Stat(privPath); errors.Is(err, os.ErrNotExist) {
 		add("Private dict", "info", fmt.Sprintf("thư mục .scli có sẵn nhưng chưa có %s", privPath))
@@ -127,7 +139,7 @@ func (a *app) doctor(args []string) int {
 	// 7. Log files.
 	pubLog := filepath.Join(filepath.Dir(pubPath), "log.txt")
 	add("Public log", "info", describeFileSize(pubLog))
-	if privPath, ok := a.privatePath(); ok {
+	if hasPriv {
 		privLog := filepath.Join(filepath.Dir(privPath), "log.txt")
 		add("Private log", "info", describeFileSize(privLog))
 	}

@@ -311,6 +311,12 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 
 	loaded := make([]loadedDict, 0, len(paths))
 	publicItems := map[string]string{}
+	if sc == scopePrivate {
+		// Best-effort load so override markers still display in "scli -p list".
+		if pub, err := a.loadDict(a.publicPath()); err == nil {
+			publicItems = pub
+		}
+	}
 	for _, p := range paths {
 		items, err := a.loadDict(p.path)
 		if err != nil {
@@ -451,7 +457,7 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 		return 2
 	}
 	key := rest[0]
-	command, selected, selectedPath, shadowed, code := a.lookupShortcut(sc, key, true)
+	command, selected, selectedPath, shadowed, code := a.lookupShortcut(sc, key, true, true)
 	if code != 0 {
 		return code
 	}
@@ -562,10 +568,6 @@ func (a *app) showLog(sc scope, args []string) int {
 			}
 			action, export = "export", true
 		case "-o", "--output":
-			if !export {
-				fmt.Fprintln(a.err, "Flag -o/--output chỉ dùng cùng -e/--export.")
-				return 2
-			}
 			if i+1 >= len(args) {
 				fmt.Fprintln(a.err, "Thiếu đường dẫn sau -o/--output.")
 				return 2
@@ -602,6 +604,10 @@ func (a *app) showLog(sc scope, args []string) int {
 				return 2
 			}
 		}
+	}
+	if exportPath != "" && !export {
+		fmt.Fprintln(a.err, "Flag -o/--output chỉ dùng cùng -e/--export.")
+		return 2
 	}
 	if sc == scopeDefault {
 		sc = scopePublic

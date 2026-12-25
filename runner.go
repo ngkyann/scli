@@ -34,7 +34,7 @@ func scopeLabel(sc scope) string {
 	return "public"
 }
 
-func (a *app) lookupShortcut(sc scope, key string, printErrors bool) (command string, selected scope, selectedPath string, shadowed string, code int) {
+func (a *app) lookupShortcut(sc scope, key string, printErrors bool, includeShadowed bool) (command string, selected scope, selectedPath string, shadowed string, code int) {
 	if sc == scopePrivate {
 		path, _, forcedCode := a.pathFor(sc, printErrors)
 		if forcedCode != 0 {
@@ -54,10 +54,12 @@ func (a *app) lookupShortcut(sc scope, key string, printErrors bool) (command st
 			}
 			return "", scopePrivate, path, "", 2
 		}
-		// Check if it also shadows a public shortcut (best-effort, ignore public errors).
-		if pubItems, pubErr := a.loadDict(a.publicPath()); pubErr == nil {
-			if pubVal, pubExists := pubItems[key]; pubExists {
-				shadowed = pubVal
+		// Check if it also shadows a public shortcut (best-effort, only when requested).
+		if includeShadowed {
+			if pubItems, pubErr := a.loadDict(a.publicPath()); pubErr == nil {
+				if pubVal, pubExists := pubItems[key]; pubExists {
+					shadowed = pubVal
+				}
 			}
 		}
 		return val, scopePrivate, path, shadowed, 0
@@ -96,9 +98,11 @@ func (a *app) lookupShortcut(sc scope, key string, printErrors bool) (command st
 			allCandidates[k] = v
 		}
 		if value, exists := items[key]; exists {
-			if pubItems, pubErr := a.loadDict(a.publicPath()); pubErr == nil {
-				if pubVal, pubExists := pubItems[key]; pubExists {
-					shadowed = pubVal
+			if includeShadowed {
+				if pubItems, pubErr := a.loadDict(a.publicPath()); pubErr == nil {
+					if pubVal, pubExists := pubItems[key]; pubExists {
+						shadowed = pubVal
+					}
 				}
 			}
 			return value, scopePrivate, privateFile, shadowed, 0
@@ -175,7 +179,7 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 		}
 	}
 
-	command, selected, _, _, code := a.lookupShortcut(sc, key, true)
+	command, selected, _, _, code := a.lookupShortcut(sc, key, true, false)
 	if code != 0 {
 		logError(selected, fmt.Sprintf("failed to resolve %q", key))
 		return 2
@@ -213,7 +217,7 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 }
 
 func (a *app) printShortcutHelp(sc scope, key string) {
-	command, selected, _, _, code := a.lookupShortcut(sc, key, false)
+	command, selected, _, _, code := a.lookupShortcut(sc, key, false, false)
 	if code != 0 {
 		fmt.Fprintf(a.out, "Cách chạy shortcut:\n  scli %s [flag] [ten=gia_tri ...]\n\nFlag:\n  -s, --show   Chỉ hiển thị lệnh gốc\n  -t, --test   Thay placeholder và in lệnh, không chạy\n  --skip       Dùng giá trị mặc định cho placeholder\n", key)
 		return
@@ -375,6 +379,9 @@ func normalizeInput(raw string) (string, error) {
 	if strings.HasPrefix(s, "NUM(") && strings.HasSuffix(s, ")") {
 		inner := strings.TrimSpace(s[4 : len(s)-1])
 		inner = strings.ReplaceAll(inner, ",", ".")
+		if strings.ContainsRune(inner, '_') {
+			return "", fmt.Errorf("NUM(%s) không phải số hợp lệ", inner)
+		}
 		v, err := strconv.ParseFloat(inner, 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 			return "", fmt.Errorf("NUM(%s) không phải số hợp lệ", inner)
@@ -406,52 +413,96 @@ func (a *app) executeShell(command string) (int, error) {
 }
 
 func detectShell() (string, []string) {
+	shell, args, _ := detectShellWithSource()
+	return shell, args
+}
+
+func detectShellWithSource() (string, []string, string) {
 	if override := strings.TrimSpace(os.Getenv("SCLI_SHELL")); override != "" {
-		return shellCommand(override)
+		shell, args := shellCommand(override)
+		return shell, args, "SCLI_SHELL"
+	}
+	if shell, args, ok := detectParentShell(); ok {
+		return shell, args, "tự phát hiện (tiến trình cha)"
 	}
 	if runtime.GOOS == "windows" {
 		if os.Getenv("MSYSTEM") != "" {
-			return resolveShell("bash"), []string{"-c"}
+			if gb := gitBashFallback(); gb != "" {
+				return gb, []string{"-c"}, "tự phát hiện (Git Bash)"
+			}
+			return resolveShell("bash"), []string{"-c"}, "tự phát hiện (MSYSTEM)"
 		}
-		// CMD normally exports PROMPT. PSModulePath is also present in CMD on
-		// many Windows installations, so checking it first misdetects CMD.
+		// Fallback when no parent shell process was identified.
 		if os.Getenv("PROMPT") != "" {
 			if cs := os.Getenv("ComSpec"); cs != "" {
-				return cs, []string{"/d", "/s", "/c"}
+				return cs, []string{"/d", "/s", "/c"}, "tự phát hiện (môi trường)"
 			}
-			return "cmd.exe", []string{"/d", "/s", "/c"}
+			return "cmd.exe", []string{"/d", "/s", "/c"}, "tự phát hiện (môi trường)"
 		}
 		if os.Getenv("PSModulePath") != "" {
 			if p, _ := exec.LookPath("pwsh"); p != "" {
-				return p, []string{"-Command"}
+				return p, []string{"-Command"}, "tự phát hiện (môi trường)"
 			}
-			return "powershell", []string{"-Command"}
+			return "powershell", []string{"-Command"}, "tự phát hiện (môi trường)"
 		}
 		if cs := os.Getenv("ComSpec"); cs != "" {
-			return cs, []string{"/d", "/s", "/c"}
+			return cs, []string{"/d", "/s", "/c"}, "mặc định"
 		}
-		return "cmd.exe", []string{"/d", "/s", "/c"}
+		return "cmd.exe", []string{"/d", "/s", "/c"}, "mặc định"
 	}
 	if sh := strings.TrimSpace(os.Getenv("SHELL")); sh != "" {
-		return sh, []string{"-c"}
+		return sh, []string{"-c"}, "SHELL"
 	}
-	return "/bin/sh", []string{"-c"}
+	return "/bin/sh", []string{"-c"}, "mặc định"
+}
+
+func matchKnownShellArgs(value string) ([]string, bool) {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(value)))
+	switch base {
+	case "cmd", "cmd.exe":
+		return []string{"/d", "/s", "/c"}, true
+	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		return []string{"-Command"}, true
+	case "bash", "bash.exe", "zsh", "zsh.exe", "sh", "sh.exe", "fish", "fish.exe", "dash", "ash", "ksh", "nu", "nu.exe":
+		return []string{"-c"}, true
+	default:
+		return nil, false
+	}
 }
 
 func shellCommand(value string) (string, []string) {
-	base := strings.ToLower(filepath.Base(value))
+	if args, ok := matchKnownShellArgs(value); ok {
+		return resolveShell(value), args
+	}
+	if runtime.GOOS == "windows" {
+		return resolveShell(value), []string{"/c"}
+	}
+	return resolveShell(value), []string{"-c"}
+}
+
+func toMSYSPath(winPath string) string {
+	cleaned := filepath.Clean(winPath)
+	if len(cleaned) >= 2 && cleaned[1] == ':' {
+		drive := strings.ToLower(string(cleaned[0]))
+		rest := strings.ReplaceAll(cleaned[2:], `\`, `/`)
+		return "/" + drive + rest
+	}
+	return strings.ReplaceAll(cleaned, `\`, `/`)
+}
+
+func formatRefreshPathCommand(shell, dir string) string {
+	base := strings.ToLower(filepath.Base(shell))
 	switch base {
-	case "cmd", "cmd.exe":
-		return resolveShell(value), []string{"/d", "/s", "/c"}
 	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
-		return resolveShell(value), []string{"-Command"}
-	case "bash", "bash.exe", "zsh", "sh", "fish":
-		return resolveShell(value), []string{"-c"}
+		return `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')`
+	case "cmd", "cmd.exe":
+		return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, dir)
+	case "bash", "bash.exe", "zsh", "sh":
+		return fmt.Sprintf(`export PATH="$PATH:%s"`, toMSYSPath(dir))
+	case "fish":
+		return fmt.Sprintf(`set -gx PATH $PATH "%s"`, toMSYSPath(dir))
 	default:
-		if runtime.GOOS == "windows" {
-			return resolveShell(value), []string{"/c"}
-		}
-		return resolveShell(value), []string{"-c"}
+		return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, dir)
 	}
 }
 

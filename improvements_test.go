@@ -112,7 +112,7 @@ func TestPrivateMissingPrintsErrorAndUnknownArgValidatedBeforePrompt(t *testing.
 }
 
 func TestNormalizeInputRejectsSpecialFloats(t *testing.T) {
-	for _, bad := range []string{"NUM(NaN)", "NUM(Inf)", "NUM(-Inf)", "NUM(abc)"} {
+	for _, bad := range []string{"NUM(NaN)", "NUM(Inf)", "NUM(-Inf)", "NUM(1_000)", "NUM(abc)"} {
 		if _, err := normalizeInput(bad); err == nil {
 			t.Errorf("normalizeInput(%q) should fail", bad)
 		}
@@ -483,5 +483,101 @@ func TestAppVersionMatchesVersionFile(t *testing.T) {
 	want := strings.TrimPrefix(strings.TrimSpace(string(raw)), "v")
 	if appVersion != want {
 		t.Fatalf("appVersion = %q, want %q (from Version file)", appVersion, want)
+	}
+}
+
+func TestAuditFixesLogOrderPrivateListOverrideAndAddCompletion(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+	if err := os.WriteFile(a.publicPath(), []byte(`hi = 'echo pub'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := a.initPrivate(nil); code != 0 {
+		t.Fatalf("init: %d", code)
+	}
+	priv, _ := a.privatePath()
+	if err := os.WriteFile(priv, []byte(`hi = 'echo priv'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// scli -p list -v should still display override marker against public.toml.
+	if code := a.run([]string{"-p", "list", "-v"}); code != 0 {
+		t.Fatalf("-p list -v: %d %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "<- override public") {
+		t.Fatalf("expected override marker in -p list -v, got:\n%s", stdout.String())
+	}
+
+	// scli log -o <file> -e should work regardless of flag order.
+	a.logRecord(scopePublic, "OK", "hi", 0, "echo pub")
+	outFile := filepath.Join(a.cwd, "order.txt")
+	if code := a.run([]string{"log", "-o", outFile, "-e"}); code != 0 {
+		t.Fatalf("log -o -e: %d %s", code, stderr.String())
+	}
+	if _, err := os.Stat(outFile); err != nil {
+		t.Fatalf("exported file missing: %v", err)
+	}
+
+	// scli log -c -o <file> must fail because -o requires -e.
+	stderr.Reset()
+	if code := a.run([]string{"log", "-c", "-o", outFile}); code != 2 {
+		t.Fatalf("log -c -o code = %d, want 2", code)
+	}
+
+	// __complete add "" must not suggest shortcut run flags (-s, -t, --skip).
+	stdout.Reset()
+	if code := a.run([]string{"__complete", "add", ""}); code != 0 {
+		t.Fatalf("__complete add: %d", code)
+	}
+	if strings.Contains(stdout.String(), "--skip") || strings.Contains(stdout.String(), "--test") {
+		t.Fatalf("__complete add should not suggest run flags, got %q", stdout.String())
+	}
+}
+
+func TestMergePathEntriesAndShellHelpers(t *testing.T) {
+	expand := func(s string) string {
+		return strings.ReplaceAll(s, "%LOCALAPPDATA%", `C:\Users\Me\AppData\Local`)
+	}
+	raw := `C:\;C:\Tools\;%LOCALAPPDATA%\Programs\scli;c:\tools`
+	merged, changed, already := mergePathEntries(raw, `C:\Users\Me\AppData\Local\Programs\scli\`, false, expand)
+	if !already {
+		t.Fatal("expected alreadyPresent=true for expanded match")
+	}
+	if !changed {
+		t.Fatal("expected changed=true due to duplicate cleanup")
+	}
+	if merged != `C:\;C:\Tools;%LOCALAPPDATA%\Programs\scli` {
+		t.Fatalf("merged = %q", merged)
+	}
+
+	// Add new dir cleanly.
+	merged2, changed2, already2 := mergePathEntries(`C:\Tools`, `D:\scli`, false, expand)
+	if already2 || !changed2 || merged2 != `C:\Tools;D:\scli` {
+		t.Fatalf("add result = %q, changed=%v, already=%v", merged2, changed2, already2)
+	}
+
+	// Remove expanded entry cleanly.
+	merged3, changed3, already3 := mergePathEntries(merged, `C:\Users\Me\AppData\Local\Programs\scli`, true, expand)
+	if !already3 || !changed3 || merged3 != `C:\;C:\Tools` {
+		t.Fatalf("remove result = %q, changed=%v, already=%v", merged3, changed3, already3)
+	}
+
+	// Shell helpers.
+	if got := toMSYSPath(`D:\SHARED\Github\scli`); got != "/d/SHARED/Github/scli" {
+		t.Fatalf("toMSYSPath = %q", got)
+	}
+	if got := formatRefreshPathCommand("powershell.exe", `D:\scli`); !strings.Contains(got, "$env:Path") {
+		t.Fatalf("powershell refresh cmd = %q", got)
+	}
+	if got := formatRefreshPathCommand("cmd.exe", `D:\scli`); !strings.Contains(got, `set "PATH=%PATH%;D:\scli"`) {
+		t.Fatalf("cmd refresh cmd = %q", got)
+	}
+	if got := formatRefreshPathCommand(`C:\Program Files\Git\usr\bin\bash.exe`, `D:\scli`); got != `export PATH="$PATH:/d/scli"` {
+		t.Fatalf("bash refresh cmd = %q", got)
+	}
+	if args, ok := matchKnownShellArgs("pwsh.exe"); !ok || len(args) == 0 || args[0] != "-Command" {
+		t.Fatalf("matchKnownShellArgs(pwsh.exe) = %v, %v", args, ok)
+	}
+	if _, ok := matchKnownShellArgs("notepad.exe"); ok {
+		t.Fatal("notepad.exe should not match known shell")
 	}
 }

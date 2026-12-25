@@ -354,34 +354,46 @@ git push origin main
 
 Workflow vẫn hỗ trợ tạo tag `v*` thủ công hoặc chạy `workflow_dispatch`, và tự bỏ qua nếu release đó đã tồn tại.
 
-## Đóng gói WinGet
+## Đóng gói MSI (WiX) và WinGet
 
-Manifest cho release hiện tại nằm trong `winget/manifests/n/ngkyann/scli/0.1.0/`. Tạo hoặc cập nhật manifest sau khi GitHub Release đã được publish:
+### Build bộ cài `.msi` bằng WiX Toolset (per-user, không cần Admin/UAC)
+
+Bộ cài MSI cài đặt `scli.exe`, `public.toml` (giữ nguyên khi nâng cấp) và `LICENSE.txt` vào `%LOCALAPPDATA%\Programs\scli\`, đồng thời tự động thêm/gỡ thư mục này trong User `PATH`.
 
 ```powershell
+# Cài WiX CLI nếu chưa có:
+dotnet tool install --global wix
+
+# Build MSI cho cả x64 và arm64 (xuất vào dist/ cùng msi-metadata.json):
+.\installer\build-msi.ps1
+```
+
+### Tự động gửi lên `microsoft/winget-pkgs`
+
+Workflow [.github/workflows/release.yml](.github/workflows/release.yml) tự động:
+1. Build binary đa nền tảng + gói `.zip` + test (`build-cross`).
+2. Build `scli-windows-amd64.msi` & `scli-windows-arm64.msi` bằng WiX và xuất `msi-metadata.json` chứa `ProductCode`/`UpgradeCode` (`build-msi`).
+3. Tạo `checksums.txt`, publish GitHub Release và sinh 4 file manifest WinGet (`en-US` + `vi-VN`, `InstallerType: wix`, `Scope: user`) (`release`).
+4. Validate bằng `winget validate` và tự mở PR lên `microsoft/winget-pkgs` nếu repo có secret `WINGET_TOKEN` (`winget-submit`).
+
+Để bật tự động gửi PR lên `microsoft/winget-pkgs`, vào **GitHub → Settings → Secrets and variables → Actions → New repository secret**:
+- **Name:** `WINGET_TOKEN`
+- **Value:** GitHub classic Personal Access Token có quyền `public_repo`.
+
+Nếu chạy thủ công trên máy:
+
+```powershell
+# Tạo manifest từ dist/ hoặc GitHub Release (tự nhận MSI nếu có msi-metadata.json):
 .\winget\generate-manifest.ps1
-```
 
-Script đọc `Version`, tải `checksums.txt` của release nếu chưa có file checksum local, xác thực SHA256 rồi sinh 3 YAML manifest. Có thể chỉ định file checksum tùy chỉnh:
+# Chỉ validate:
+.\winget\publish-to-winget.ps1 -ValidateOnly -SkipInstallTest
 
-```powershell
-.\winget\generate-manifest.ps1 -ChecksumsFile .\checksums.txt
-```
-
-Kiểm tra và cài manifest trên Windows:
-
-```powershell
-.\winget\publish-to-winget.ps1 -ValidateOnly
-```
-
-Sau khi cài `wingetcreate`, submit package mới:
-
-```powershell
-dotnet tool install --global Microsoft.WingetCreate
+# Validate + submit PR:
 .\winget\publish-to-winget.ps1 -Submit
 ```
 
-Hoặc tải artifact `winget-manifests-v<VERSION>` từ GitHub Actions và chạy `wingetcreate submit <manifest-directory>` thủ công. Workflow không tự tạo PR lên `microsoft/winget-pkgs`; việc đó cần token và quyền phù hợp.
+> Lưu ý: Nếu cài `scli` qua MSI hoặc WinGet, nên nâng cấp bằng `winget upgrade ngkyann.scli` (hoặc cài file `.msi` mới) để Windows Installer đồng bộ phiên bản.
 
 ## Cấu trúc dự án
 
@@ -397,6 +409,13 @@ scli/
 ├── style.go
 ├── main_test.go
 ├── improvements_test.go
+├── installer/
+│   ├── scli.wxs
+│   └── build-msi.ps1
+├── winget/
+│   ├── generate-manifest.ps1
+│   ├── publish-to-winget.ps1
+│   └── manifests/
 ├── go.mod
 ├── go.sum
 ├── Version

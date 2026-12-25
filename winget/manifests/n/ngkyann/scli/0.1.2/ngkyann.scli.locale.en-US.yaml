@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+
+PackageIdentifier: ngkyann.scli
+PackageVersion: 0.1.2
+PackageLocale: en-US
+Publisher: ngkyann
+PackageName: scli
+License: MIT
+ShortDescription: "Shortcut CLI \u2014 bi\u1ebfn l\u1ec7nh d\u00e0i th\u00e0nh l\u1ec7nh ng\u1eafn"
+Description: scli is a command-line tool that turns frequently used shell commands into short shortcuts. It supports public and project-private dictionaries, required and default placeholders, typed input, logging, updates, and shell/editor overrides.
+Moniker: scli
+Tags:
+    - cli
+    - shortcut
+    - alias
+    - productivity
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

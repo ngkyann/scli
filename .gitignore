@@ -3,6 +3,9 @@
 /scli.exe
 /scli-*
 /dist/
+*.msi
+*.wixpdb
+msi-metadata.json
 
 # Log & private
 /log.txt

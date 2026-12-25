@@ -18,8 +18,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+      is_stable: ${{ steps.meta.outputs.is_stable }}
     steps:
       - uses: actions/checkout@v4
       - name: Resolve version and check release status
@@ -54,24 +59,28 @@ jobs:
             echo "should_release=$SHOULD_RELEASE"
             echo "is_stable=$IS_STABLE"
           } >> "$GITHUB_OUTPUT"
+
+  build-cross:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        if: steps.meta.outputs.should_release == 'true'
         with:
-          go-version: "1.21.x"
+          go-version: "1.22.x"
           cache: true
-      - name: Resolve Go dependencies
-        if: steps.meta.outputs.should_release == 'true'
-        run: go mod tidy
+      - name: Verify Go modules
+        run: go mod verify
       - name: Run tests
-        if: steps.meta.outputs.should_release == 'true'
         run: go test ./...
-      - name: Build release assets
-        if: steps.meta.outputs.should_release == 'true'
+      - name: Build cross-platform binaries
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p dist
           cp public.toml dist/
-          VERSION="${{ steps.meta.outputs.version }}"
           REPOSITORY="https://github.com/$GITHUB_REPOSITORY"
           build() {
             GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath \
@@ -85,7 +94,6 @@ jobs:
           build darwin amd64
           build darwin arm64
       - name: Package ready-to-run archives
-        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           for binary in dist/scli-*; do
@@ -103,30 +111,135 @@ jobs:
             (cd "$stage" && zip -q "$GITHUB_WORKSPACE/dist/${name}.zip" "$executable" public.toml)
             rm -rf "$stage"
           done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-assets-${{ needs.prepare.outputs.tag }}
+          path: dist/
+
+  build-msi:
+    needs: [prepare, build-cross]
+    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-assets-${{ needs.prepare.outputs.tag }}
+          path: dist
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.x"
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 7.0.1
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix --version
+      - name: Build Windows MSI installers (x64 and arm64)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ./installer/build-msi.ps1 -Version "$env:VERSION" -Arch both -BinDir dist -OutDir dist -SkipGoBuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi-assets-${{ needs.prepare.outputs.tag }}
+          path: |
+            dist/scli-windows-amd64.msi
+            dist/scli-windows-arm64.msi
+            dist/msi-metadata.json
+
+  release:
+    needs: [prepare, build-cross, build-msi]
+    if: always() && needs.prepare.outputs.should_release == 'true' && needs.build-cross.result == 'success' && (needs.build-msi.result == 'success' || needs.build-msi.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-assets-${{ needs.prepare.outputs.tag }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.is_stable == 'true'
+        with:
+          name: msi-assets-${{ needs.prepare.outputs.tag }}
+          path: dist
       - name: Generate checksums
-        if: steps.meta.outputs.should_release == 'true'
         run: |
           cd dist
           sha256sum scli-* > checksums.txt
       - name: Publish GitHub Release
-        if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             gh release create "$TAG" dist/* --title "SCLI $TAG" --generate-notes
           else
             gh release create "$TAG" --target "$GITHUB_SHA" dist/* --title "SCLI $TAG" --generate-notes
           fi
-      - name: Generate Winget manifest
-        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.is_stable == 'true'
+      - name: Generate Winget manifest (WiX MSI)
+        if: needs.prepare.outputs.is_stable == 'true'
         shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          ./winget/generate-manifest.ps1 -Version "${{ steps.meta.outputs.version }}" -ChecksumsFile dist/checksums.txt
+          ./winget/generate-manifest.ps1 `
+            -Version "$env:VERSION" `
+            -InstallerType wix `
+            -ChecksumsFile dist/checksums.txt `
+            -MsiMetadataFile dist/msi-metadata.json
       - name: Upload Winget manifest artifact
-        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.is_stable == 'true'
+        if: needs.prepare.outputs.is_stable == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: winget-manifests-${{ steps.meta.outputs.tag }}
-          path: winget/manifests/n/ngkyann/scli/${{ steps.meta.outputs.version }}/
+          name: winget-manifests-${{ needs.prepare.outputs.tag }}
+          path: winget/manifests/n/ngkyann/scli/${{ needs.prepare.outputs.version }}/
+
+  winget-submit:
+    needs: [prepare, release]
+    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: winget-manifests-${{ needs.prepare.outputs.tag }}
+          path: winget/manifests/n/ngkyann/scli/${{ needs.prepare.outputs.version }}
+      - name: Validate Winget manifest
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $winget = Get-Command winget -ErrorAction SilentlyContinue
+          if (-not $winget) {
+            $fallback = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+            if (Test-Path -LiteralPath $fallback) {
+              $winget = @{ Source = $fallback }
+            } else {
+              throw "winget CLI not found on windows-latest runner."
+            }
+          }
+          $dir = "winget/manifests/n/ngkyann/scli/$env:VERSION"
+          & $winget.Source validate --manifest $dir
+          if ($LASTEXITCODE -ne 0) {
+            throw "winget validate failed with exit code $LASTEXITCODE"
+          }
+      - name: Submit PR to microsoft/winget-pkgs
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if (-not $env:WINGET_TOKEN) {
+            Write-Host "::notice::WINGET_TOKEN secret is not configured. Manifest artifact validated and ready for manual submission."
+            exit 0
+          }
+          $wcPath = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          Invoke-WebRequest -Uri 'https://aka.ms/wingetcreate/latest' -OutFile $wcPath -UseBasicParsing
+          $dir = "winget/manifests/n/ngkyann/scli/$env:VERSION"
+          & $wcPath submit --no-open --prtitle "New version: ngkyann.scli version $env:VERSION" --token $env:WINGET_TOKEN $dir
+          if ($LASTEXITCODE -ne 0) {
+            throw "wingetcreate submit failed with exit code $LASTEXITCODE"
+          }

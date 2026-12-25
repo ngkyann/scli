@@ -186,8 +186,10 @@ func (a *app) newGitHubRequest(url, accept string) (*http.Request, error) {
 		req.Header.Set("Accept", accept)
 	}
 	req.Header.Set("User-Agent", "scli-updater/"+appVersion)
-	if tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+	if strings.HasPrefix(url, a.getReleaseAPIBase()+"/") {
+		if tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 	}
 	return req, nil
 }
@@ -459,44 +461,117 @@ func (a *app) uninstall(args []string) int {
 	return 0
 }
 
+type pathUpdateResult struct {
+	AlreadyPresent bool
+	Changed        bool
+	Broadcasted    bool
+}
+
 func powershellQuote(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }
 
-func (a *app) updateWindowsUserPath(directory string, remove bool) error {
-	if runtime.GOOS != "windows" {
-		return errors.New("tính năng install chỉ hỗ trợ Windows")
+func normalizeWinPathEntry(p string) string {
+	p = strings.TrimSpace(p)
+	p = strings.Trim(p, `"`)
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
 	}
-	dir := filepath.Clean(directory)
-	mode := "if (-not ($entries | Where-Object { $_ -ieq $target })) { $entries = @($entries + $target) }"
-	if remove {
-		mode = "$entries = @($entries | Where-Object { (Normalize-Path $_) -ine $target })"
+	// Preserve trailing backslash on drive roots like "C:\".
+	if len(p) > 3 || (len(p) > 1 && p[1] != ':') {
+		p = strings.TrimRight(p, `\/`)
 	}
-	script := fmt.Sprintf(`function Normalize-Path([string]$p) {
-  $p = $p.Trim()
-  if ($p.Length -gt 3 -or ($p.Length -gt 1 -and $p[1] -ne ':')) {
-    $p = $p.TrimEnd('\', '/')
-  }
-  return $p
+	return p
 }
-$dir = '%s'
-$target = Normalize-Path $dir
-$path = [Environment]::GetEnvironmentVariable('Path', 'User')
-$raw = @()
-if ($path) { $raw = @($path -split ';' | Where-Object { $_ -and $_.Trim() }) }
-$seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-$entries = @()
-foreach ($item in $raw) {
-  $norm = Normalize-Path $item
-  if ($seen.Add($norm)) { $entries += $norm }
+
+func mergePathEntries(raw, dir string, remove bool, expand func(string) string) (merged string, changed bool, alreadyPresent bool) {
+	if expand == nil {
+		expand = func(s string) string { return s }
+	}
+	canon := func(p string) string {
+		n := normalizeWinPathEntry(expand(p))
+		n = strings.ReplaceAll(n, "/", `\`)
+		return strings.ToLower(n)
+	}
+
+	targetRaw := normalizeWinPathEntry(dir)
+	targetKey := canon(targetRaw)
+
+	seen := map[string]bool{}
+	var entries []string
+	for _, item := range strings.Split(raw, ";") {
+		norm := normalizeWinPathEntry(item)
+		if norm == "" {
+			continue
+		}
+		key := canon(norm)
+		if key == targetKey {
+			alreadyPresent = true
+			if remove {
+				changed = true
+				continue
+			}
+		}
+		if seen[key] {
+			changed = true
+			continue
+		}
+		seen[key] = true
+		entries = append(entries, norm)
+	}
+
+	if !remove && !alreadyPresent && targetRaw != "" {
+		entries = append(entries, targetRaw)
+		changed = true
+	}
+
+	merged = strings.Join(entries, ";")
+	return merged, changed, alreadyPresent
 }
-%s
-$newPath = $entries -join ';'
-[Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
-`, powershellQuote(dir), mode)
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script)
-	cmd.Stdout, cmd.Stderr = a.out, a.err
-	return cmd.Run()
+
+func findShadowingBinary(exePath string) (found string, broken bool, shadowed bool) {
+	cur := exePath
+	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolved
+	}
+	curNorm := normalizeDirForCompare(cur)
+
+	names := []string{"scli"}
+	if runtime.GOOS == "windows" {
+		names = []string{"scli.exe", "scli.cmd", "scli.bat", "scli.com", "scli"}
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		dir = strings.TrimSpace(strings.Trim(dir, `"`))
+		if dir == "" {
+			continue
+		}
+		for _, name := range names {
+			cand := filepath.Join(dir, name)
+			info, err := os.Lstat(cand)
+			if err != nil {
+				continue
+			}
+			if info.IsDir() {
+				continue
+			}
+			// Check whether candidate is a dangling symlink or resolves elsewhere.
+			if info.Mode()&os.ModeSymlink != 0 {
+				if resolved, evalErr := filepath.EvalSymlinks(cand); evalErr != nil {
+					return cand, true, true
+				} else if normalizeDirForCompare(resolved) == curNorm {
+					return "", false, false
+				} else {
+					return cand, false, true
+				}
+			}
+			if normalizeDirForCompare(cand) == curNorm {
+				return "", false, false
+			}
+			return cand, false, true
+		}
+	}
+	return "", false, false
 }
 
 func (a *app) installToPath(args []string) int {
@@ -514,7 +589,8 @@ func (a *app) installToPath(args []string) int {
 	}
 
 	dir := filepath.Dir(a.exe)
-	if err := a.updateWindowsUserPath(dir, false); err != nil {
+	res, err := a.updateWindowsUserPathDetailed(dir, false)
+	if err != nil {
 		fmt.Fprintf(a.err, "Không thêm SCLI vào PATH người dùng: %v\n", err)
 		return 1
 	}
@@ -531,6 +607,27 @@ func (a *app) installToPath(args []string) int {
 		return 1
 	}
 
-	fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã thêm %s vào PATH người dùng. Mở terminal mới rồi chạy: scli version", dir)))
+	st := a.outStyle()
+	if res.AlreadyPresent {
+		fmt.Fprintf(a.out, "%s\n", st.green(fmt.Sprintf("%s đã có sẵn trong PATH người dùng (đã xác minh Registry).", dir)))
+	} else {
+		fmt.Fprintf(a.out, "%s\n", st.green(fmt.Sprintf("Đã thêm %s vào PATH người dùng (đã xác minh Registry & thông báo hệ thống).", dir)))
+	}
+
+	if other, broken, shadowed := findShadowingBinary(a.exe); shadowed {
+		if broken {
+			fmt.Fprintf(a.err, "%s\n", a.errStyle().yellow(fmt.Sprintf("Cảnh báo: tìm thấy symlink hỏng trong PATH: %s (sẽ chặn lệnh \"scli\"; hãy xóa file này hoặc gỡ bản cài cũ).", other)))
+		} else {
+			fmt.Fprintf(a.err, "%s\n", a.errStyle().yellow(fmt.Sprintf("Cảnh báo: lệnh \"scli\" trong PATH hiện đang trỏ tới %s (khác binary này: %s).", other, a.exe)))
+		}
+	}
+
+	if !dirInPATH(dir) {
+		shell, _, _ := detectShellWithSource()
+		refreshCmd := formatRefreshPathCommand(shell, dir)
+		fmt.Fprintf(a.out, "Để dùng \"scli\" ngay trong terminal hiện tại, chạy:\n  %s\nHoặc mở terminal mới.\n", refreshCmd)
+	} else {
+		fmt.Fprintln(a.out, "Bạn có thể chạy ngay: scli version")
+	}
 	return 0
 }
