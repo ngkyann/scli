@@ -456,8 +456,17 @@ func detectShellWithSource() (string, []string, string) {
 	return "/bin/sh", []string{"-c"}, "mặc định"
 }
 
+func pathBaseAnySlash(value string) string {
+	s := strings.TrimSpace(value)
+	s = strings.TrimRight(s, `/\`)
+	if i := strings.LastIndexAny(s, `/\`); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
 func matchKnownShellArgs(value string) ([]string, bool) {
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(value)))
+	base := strings.ToLower(pathBaseAnySlash(value))
 	switch base {
 	case "cmd", "cmd.exe":
 		return []string{"/d", "/s", "/c"}, true
@@ -481,17 +490,18 @@ func shellCommand(value string) (string, []string) {
 }
 
 func toMSYSPath(winPath string) string {
-	cleaned := filepath.Clean(winPath)
-	if len(cleaned) >= 2 && cleaned[1] == ':' {
-		drive := strings.ToLower(string(cleaned[0]))
-		rest := strings.ReplaceAll(cleaned[2:], `\`, `/`)
-		return "/" + drive + rest
+	s := strings.TrimSpace(winPath)
+	s = strings.ReplaceAll(s, `\`, `/`)
+	s = strings.TrimRight(s, "/")
+	if len(s) >= 2 && s[1] == ':' {
+		drive := strings.ToLower(string(s[0]))
+		return "/" + drive + s[2:]
 	}
-	return strings.ReplaceAll(cleaned, `\`, `/`)
+	return s
 }
 
 func formatRefreshPathCommand(shell, dir string) string {
-	base := strings.ToLower(filepath.Base(shell))
+	base := strings.ToLower(pathBaseAnySlash(shell))
 	switch base {
 	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
 		return `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')`
