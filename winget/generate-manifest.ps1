@@ -15,7 +15,7 @@ if (-not $Version) {
 }
 $Version = $Version.Trim().TrimStart('v')
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Invalid version '$Version'. Expected semantic version such as 0.1.2."
+    throw "Invalid version '$Version'. Expected semantic version such as 0.1.4."
 }
 
 $RepoUrl = 'https://github.com/ngkyann/scli'

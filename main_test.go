@@ -180,8 +180,8 @@ func TestManagementCommands(t *testing.T) {
 	if items["fb"] != "flutter build apk" {
 		t.Fatalf("fb = %q", items["fb"])
 	}
-	if code := a.run([]string{"-g", "rm", "fb"}); code != 0 {
-		t.Fatalf("rm public: %d", code)
+	if code := a.run([]string{"-g", "remove", "fb"}); code != 0 {
+		t.Fatalf("remove public: %d", code)
 	}
 }
 

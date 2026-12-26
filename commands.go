@@ -13,6 +13,11 @@ import (
 	"time"
 )
 
+const (
+	defaultMaxLogBytes   int64 = 1 << 20 // 1 MiB
+	defaultMaxLogBackups       = 3
+)
+
 func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 	name := "add"
 	if overwrite {
@@ -24,19 +29,40 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 	}
 
 	assumeYes := false
+	setNoLog := false
+	clearNoLog := false
 	var rest []string
 	for _, arg := range args {
-		if overwrite && (arg == "-y" || arg == "--yes") {
-			assumeYes = true
+		switch arg {
+		case "-y", "--yes":
+			if overwrite {
+				assumeYes = true
+				continue
+			}
+		case "--no-log":
+			setNoLog = true
 			continue
+		case "--log":
+			if overwrite {
+				clearNoLog = true
+				continue
+			}
+		}
+		if strings.HasPrefix(arg, "-") {
+			fmt.Fprintf(a.err, "Flag không hợp lệ: %s\n", arg)
+			return 2
 		}
 		rest = append(rest, arg)
 	}
+	if setNoLog && clearNoLog {
+		fmt.Fprintln(a.err, "Không thể dùng cả --no-log và --log cùng lúc.")
+		return 2
+	}
 	if len(rest) != 1 {
 		if overwrite {
-			fmt.Fprintln(a.err, "Cú pháp: scli set [-y|--yes] key=command")
+			fmt.Fprintln(a.err, "Cú pháp: scli set [-y|--yes] [--no-log|--log] key=command")
 		} else {
-			fmt.Fprintln(a.err, "Cú pháp: scli add key=command")
+			fmt.Fprintln(a.err, "Cú pháp: scli add [--no-log] key=command")
 		}
 		return 2
 	}
@@ -57,12 +83,12 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 	if code != 0 {
 		return code
 	}
-	items, err := a.loadDict(path)
+	state, err := a.loadDictState(path)
 	if err != nil {
 		a.printDictError(path, err)
 		return 2
 	}
-	if old, exists := items[key]; exists {
+	if old, exists := state.items[key]; exists {
 		if !overwrite {
 			fmt.Fprintf(a.err, "Key %q đã tồn tại trong %s. Dùng %q để ghi đè.\n", key, label, formatScopedCmd(sc, "set "+key+"=..."))
 			return 2
@@ -76,8 +102,13 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 			}
 		}
 	}
-	items[key] = value
-	if err := a.saveDict(path, items); err != nil {
+	state.items[key] = value
+	if setNoLog {
+		state.noLog[key] = true
+	} else if clearNoLog {
+		delete(state.noLog, key)
+	}
+	if err := a.saveDictState(path, state); err != nil {
 		fmt.Fprintf(a.err, "Không ghi được %s: %v\n", path, err)
 		return 2
 	}
@@ -94,24 +125,62 @@ func (a *app) editShortcut(sc scope, args []string) int {
 		a.printSubcommandHelp("edit")
 		return 0
 	}
-	if len(args) != 1 {
-		fmt.Fprintln(a.err, "Cú pháp: scli edit <key>")
+	setNoLog := false
+	clearNoLog := false
+	var rest []string
+	for _, arg := range args {
+		switch arg {
+		case "--no-log":
+			setNoLog = true
+		case "--log":
+			clearNoLog = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintf(a.err, "Flag không hợp lệ: %s\nCú pháp: scli edit [--no-log|--log] <key>\n", arg)
+				return 2
+			}
+			rest = append(rest, arg)
+		}
+	}
+	if setNoLog && clearNoLog {
+		fmt.Fprintln(a.err, "Không thể dùng cả --no-log và --log cùng lúc.")
+		return 2
+	}
+	if len(rest) != 1 {
+		fmt.Fprintln(a.err, "Cú pháp: scli edit [--no-log|--log] <key>")
 		return 2
 	}
 	path, label, code := a.pathFor(sc, sc == scopePrivate)
 	if code != 0 {
 		return code
 	}
-	items, err := a.loadDict(path)
+	state, err := a.loadDictState(path)
 	if err != nil {
 		a.printDictError(path, err)
 		return 2
 	}
-	key := args[0]
-	old, ok := items[key]
+	key := rest[0]
+	old, ok := state.items[key]
 	if !ok {
-		a.printMissingKeyError(key, label, items)
+		a.printMissingKeyError(key, label, state.items)
 		return 2
+	}
+	if setNoLog || clearNoLog {
+		if setNoLog {
+			state.noLog[key] = true
+		} else {
+			delete(state.noLog, key)
+		}
+		if err := a.saveDictState(path, state); err != nil {
+			fmt.Fprintf(a.err, "Không ghi được %s: %v\n", path, err)
+			return 2
+		}
+		msg := fmt.Sprintf("Đã bật logging cho %q trong %s.", key, label)
+		if setNoLog {
+			msg = fmt.Sprintf("Đã tắt logging cho %q trong %s.", key, label)
+		}
+		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(msg))
+		return 0
 	}
 	fmt.Fprintf(a.err, "Lệnh hiện tại: %s\nLệnh mới: ", old)
 	value, err := a.in.ReadString('\n')
@@ -132,8 +201,8 @@ func (a *app) editShortcut(sc scope, args []string) int {
 		fmt.Fprintf(a.out, "Không có thay đổi cho %q.\n", key)
 		return 0
 	}
-	items[key] = value
-	if err := a.saveDict(path, items); err != nil {
+	state.items[key] = value
+	if err := a.saveDictState(path, state); err != nil {
 		fmt.Fprintf(a.err, "Không ghi được %s: %v\n", path, err)
 		return 2
 	}
@@ -143,11 +212,11 @@ func (a *app) editShortcut(sc scope, args []string) int {
 
 func (a *app) renameShortcut(sc scope, args []string) int {
 	if hasHelpFlag(args) {
-		a.printSubcommandHelp("rn")
+		a.printSubcommandHelp("rename")
 		return 0
 	}
 	if len(args) != 3 || args[1] != "=" {
-		fmt.Fprintln(a.err, "Cú pháp: scli rn old = new")
+		fmt.Fprintln(a.err, "Cú pháp: scli rename old = new")
 		return 2
 	}
 	oldKey, newKey := args[0], args[2]
@@ -159,27 +228,31 @@ func (a *app) renameShortcut(sc scope, args []string) int {
 	if code != 0 {
 		return code
 	}
-	items, err := a.loadDict(path)
+	state, err := a.loadDictState(path)
 	if err != nil {
 		a.printDictError(path, err)
 		return 2
 	}
-	value, ok := items[oldKey]
+	value, ok := state.items[oldKey]
 	if !ok {
-		a.printMissingKeyError(oldKey, label, items)
+		a.printMissingKeyError(oldKey, label, state.items)
 		return 2
 	}
 	if oldKey == newKey {
 		fmt.Fprintf(a.out, "Không có thay đổi (%q giữ nguyên).\n", oldKey)
 		return 0
 	}
-	if _, exists := items[newKey]; exists {
+	if _, exists := state.items[newKey]; exists {
 		fmt.Fprintf(a.err, "Key %q đã tồn tại trong %s.\n", newKey, label)
 		return 2
 	}
-	delete(items, oldKey)
-	items[newKey] = value
-	if err := a.saveDict(path, items); err != nil {
+	delete(state.items, oldKey)
+	state.items[newKey] = value
+	if state.noLog[oldKey] {
+		delete(state.noLog, oldKey)
+		state.noLog[newKey] = true
+	}
+	if err := a.saveDictState(path, state); err != nil {
 		fmt.Fprintf(a.err, "Không ghi được %s: %v\n", path, err)
 		return 2
 	}
@@ -189,28 +262,29 @@ func (a *app) renameShortcut(sc scope, args []string) int {
 
 func (a *app) removeShortcut(sc scope, args []string) int {
 	if hasHelpFlag(args) {
-		a.printSubcommandHelp("rm")
+		a.printSubcommandHelp("remove")
 		return 0
 	}
 	if len(args) != 1 {
-		fmt.Fprintln(a.err, "Cú pháp: scli rm <key>")
+		fmt.Fprintln(a.err, "Cú pháp: scli remove <key>")
 		return 2
 	}
 	path, label, code := a.pathFor(sc, sc == scopePrivate)
 	if code != 0 {
 		return code
 	}
-	items, err := a.loadDict(path)
+	state, err := a.loadDictState(path)
 	if err != nil {
 		a.printDictError(path, err)
 		return 2
 	}
-	if _, ok := items[args[0]]; !ok {
-		a.printMissingKeyError(args[0], label, items)
+	if _, ok := state.items[args[0]]; !ok {
+		a.printMissingKeyError(args[0], label, state.items)
 		return 2
 	}
-	delete(items, args[0])
-	if err := a.saveDict(path, items); err != nil {
+	delete(state.items, args[0])
+	delete(state.noLog, args[0])
+	if err := a.saveDictState(path, state); err != nil {
 		fmt.Fprintf(a.err, "Không ghi được %s: %v\n", path, err)
 		return 2
 	}
@@ -234,6 +308,7 @@ type listPath struct {
 type loadedDict struct {
 	info  listPath
 	items map[string]string
+	noLog map[string]bool
 }
 
 type shortcutJSONEntry struct {
@@ -242,6 +317,7 @@ type shortcutJSONEntry struct {
 	Key             string   `json:"key"`
 	Command         string   `json:"command"`
 	OverridesPublic bool     `json:"overrides_public"`
+	NoLog           bool     `json:"no_log,omitempty"`
 	Placeholders    []string `json:"placeholders,omitempty"`
 }
 
@@ -318,15 +394,15 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 		}
 	}
 	for _, p := range paths {
-		items, err := a.loadDict(p.path)
+		state, err := a.loadDictState(p.path)
 		if err != nil {
 			a.printDictError(p.path, err)
 			return 2
 		}
 		if p.label == "PUBLIC" {
-			publicItems = items
+			publicItems = state.items
 		}
-		loaded = append(loaded, loadedDict{info: p, items: items})
+		loaded = append(loaded, loadedDict{info: p, items: state.items, noLog: state.noLog})
 	}
 
 	filterLower := strings.ToLower(filter)
@@ -357,6 +433,7 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 					Key:             key,
 					Command:         val,
 					OverridesPublic: overrides,
+					NoLog:           d.noLog[key],
 					Placeholders:    placeholderSummaries(val),
 				})
 			}
@@ -401,14 +478,20 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 			}
 			if view {
 				suffix := ""
+				if d.noLog[key] {
+					suffix += "  " + st.dim("[no-log]")
+				}
 				if overrides {
-					suffix = "  " + st.yellow("<- override public")
+					suffix += "  " + st.yellow("<- override public")
 				}
 				fmt.Fprintf(a.out, "  %-*s = %s%s\n", width, key, value, suffix)
 			} else {
 				suffix := ""
+				if d.noLog[key] {
+					suffix += " " + st.dim("[no-log]")
+				}
 				if overrides {
-					suffix = " " + st.yellow("[private <- override public]")
+					suffix += " " + st.yellow("[private <- override public]")
 				}
 				fmt.Fprintf(a.out, "  %s%s\n", key, suffix)
 			}
@@ -425,6 +508,7 @@ type whichResult struct {
 	Command         string              `json:"command"`
 	OverridesPublic bool                `json:"overrides_public"`
 	ShadowedCommand string              `json:"shadowed_command,omitempty"`
+	NoLog           bool                `json:"no_log,omitempty"`
 	Placeholders    []placeholderDetail `json:"placeholders,omitempty"`
 }
 
@@ -432,6 +516,8 @@ type placeholderDetail struct {
 	Name     string `json:"name"`
 	Required bool   `json:"required"`
 	Default  string `json:"default,omitempty"`
+	Raw      bool   `json:"raw,omitempty"`
+	Secret   bool   `json:"secret,omitempty"`
 }
 
 func (a *app) whichShortcut(sc scope, args []string) int {
@@ -457,23 +543,31 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 		return 2
 	}
 	key := rest[0]
-	command, selected, selectedPath, shadowed, code := a.lookupShortcut(sc, key, true, true)
+	command, selected, selectedPath, shadowed, noLog, code := a.lookupShortcutState(sc, key, true, true)
 	if code != 0 {
 		return code
 	}
 
 	ps, _ := parsePlaceholders(command)
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	var details []placeholderDetail
 	for _, p := range ps {
-		if seen[p.name] {
+		if idx, exists := seen[p.name]; exists {
+			if p.raw {
+				details[idx].Raw = true
+			}
+			if p.secret {
+				details[idx].Secret = true
+			}
 			continue
 		}
-		seen[p.name] = true
+		seen[p.name] = len(details)
 		details = append(details, placeholderDetail{
 			Name:     p.name,
 			Required: !p.hasDef,
 			Default:  p.def,
+			Raw:      p.raw,
+			Secret:   p.secret,
 		})
 	}
 
@@ -484,6 +578,7 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 		Command:         command,
 		OverridesPublic: shadowed != "",
 		ShadowedCommand: shadowed,
+		NoLog:           noLog,
 		Placeholders:    details,
 	}
 	if asJSON {
@@ -494,17 +589,36 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 	fmt.Fprintf(a.out, "%s %s\n", st.bold("Key:"), res.Key)
 	fmt.Fprintf(a.out, "%s %s (%s)\n", st.bold("Scope:"), st.cyan(res.Scope), res.Path)
 	fmt.Fprintf(a.out, "%s %s\n", st.bold("Lệnh:"), res.Command)
+	if res.NoLog {
+		fmt.Fprintf(a.out, "%s %s\n", st.bold("Logging:"), st.yellow("tắt (--no-log)"))
+	}
 	if res.OverridesPublic {
 		fmt.Fprintf(a.out, "%s %s\n", st.yellow("Override public:"), res.ShadowedCommand)
 	}
 	if len(res.Placeholders) > 0 {
 		fmt.Fprintf(a.out, "%s\n", st.bold("Placeholder:"))
 		for _, p := range res.Placeholders {
-			if p.Required {
-				fmt.Fprintf(a.out, "  {%s} %s\n", p.Name, st.yellow("(bắt buộc)"))
-			} else {
-				fmt.Fprintf(a.out, "  {%s=%s} %s\n", p.Name, p.Default, st.dim("(mặc định)"))
+			var tags []string
+			if p.Raw {
+				tags = append(tags, "raw")
 			}
+			if p.Secret {
+				tags = append(tags, "nhạy cảm")
+			}
+			if p.Required {
+				tags = append(tags, "bắt buộc")
+			} else {
+				tags = append(tags, "mặc định")
+			}
+			tagText := "(" + strings.Join(tags, ", ") + ")"
+			if p.Secret {
+				tagText = st.yellow(tagText)
+			} else if p.Required {
+				tagText = st.yellow(tagText)
+			} else {
+				tagText = st.dim(tagText)
+			}
+			fmt.Fprintf(a.out, "  %s %s\n", formatPlaceholderDisplay(placeholder{name: p.Name, def: p.Default, hasDef: !p.Required, raw: p.Raw, secret: p.Secret}), tagText)
 		}
 	}
 	return 0
@@ -617,10 +731,11 @@ func (a *app) showLog(sc scope, args []string) int {
 		return code
 	}
 	if clear {
-		if err := os.WriteFile(path, nil, 0o644); err != nil {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			fmt.Fprintf(a.err, "Không xóa được log: %v\n", err)
 			return 2
 		}
+		removeLogBackups(path)
 		fmt.Fprintln(a.out, a.outStyle().green("Đã xóa log."))
 		return 0
 	}
@@ -630,6 +745,10 @@ func (a *app) showLog(sc scope, args []string) int {
 		return 2
 	}
 	if export {
+		if strings.ContainsRune(exportPath, '\x00') {
+			fmt.Fprintln(a.err, "Đường dẫn export chứa ký tự NUL không hợp lệ.")
+			return 2
+		}
 		if exportPath == "" {
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -642,12 +761,14 @@ func (a *app) showLog(sc scope, args []string) int {
 				return 2
 			}
 			exportPath = filepath.Join(downloads, "scli-log-"+time.Now().Format("2006-01-02")+".txt")
+		} else if !filepath.IsAbs(exportPath) && a.cwd != "" {
+			exportPath = filepath.Join(a.cwd, exportPath)
 		}
 		if err := os.MkdirAll(filepath.Dir(exportPath), 0o755); err != nil {
 			fmt.Fprintf(a.err, "Không tạo được thư mục export: %v\n", err)
 			return 2
 		}
-		if err := os.WriteFile(exportPath, data, 0o644); err != nil {
+		if err := os.WriteFile(exportPath, data, 0o600); err != nil {
 			fmt.Fprintf(a.err, "Không export được log: %v\n", err)
 			return 2
 		}
@@ -697,8 +818,99 @@ func (a *app) logPath(sc scope) (string, string, int) {
 }
 
 func sanitizeLogCommand(command string) string {
-	r := strings.NewReplacer("\r\n", `\n`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
-	return r.Replace(command)
+	s := strings.ReplaceAll(command, "\r\n", `\n`)
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+func maxLogBytes() int64 {
+	if raw := strings.TrimSpace(os.Getenv("SCLI_LOG_MAX_BYTES")); raw != "" {
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
+			return v
+		}
+	}
+	return defaultMaxLogBytes
+}
+
+func maxLogBackups() int {
+	if raw := strings.TrimSpace(os.Getenv("SCLI_LOG_MAX_BACKUPS")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 0 {
+			return v
+		}
+	}
+	return defaultMaxLogBackups
+}
+
+func rotateLogIfNeeded(path string, incomingBytes int64, maxBytes int64, maxBackups int) {
+	if maxBytes <= 0 {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() == 0 || info.Size()+incomingBytes <= maxBytes {
+		return
+	}
+	if maxBackups <= 0 {
+		_ = os.Remove(path)
+		return
+	}
+	oldest := fmt.Sprintf("%s.%d", path, maxBackups)
+	_ = os.Remove(oldest)
+	for i := maxBackups - 1; i >= 1; i-- {
+		src := fmt.Sprintf("%s.%d", path, i)
+		dst := fmt.Sprintf("%s.%d", path, i+1)
+		_ = os.Rename(src, dst)
+	}
+	_ = os.Rename(path, path+".1")
+}
+
+func logBackupPaths(path string) []string {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path) + "."
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var backups []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, base) {
+			continue
+		}
+		suffix := strings.TrimPrefix(name, base)
+		if suffix == "" {
+			continue
+		}
+		if _, err := strconv.Atoi(suffix); err == nil {
+			backups = append(backups, filepath.Join(dir, name))
+		}
+	}
+	return backups
+}
+
+func removeLogBackups(path string) {
+	for _, bp := range logBackupPaths(path) {
+		_ = os.Remove(bp)
+	}
 }
 
 func (a *app) logRecord(sc scope, status, key string, code int, command string) {
@@ -706,17 +918,24 @@ func (a *app) logRecord(sc scope, status, key string, code int, command string) 
 	if errCode != 0 {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	dirMode := os.FileMode(0o755)
+	if sc == scopePrivate {
+		dirMode = 0o700
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		fmt.Fprintf(a.err, "Cảnh báo: không tạo được thư mục log: %v\n", err)
 		return
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	line := fmt.Sprintf("[%s] %-5s %-8s exit=%-3d %s\n", time.Now().Format("2006-01-02 15:04:05"), status, key, code, sanitizeLogCommand(command))
+	rotateLogIfNeeded(path, int64(len(line)), maxLogBytes(), maxLogBackups())
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		fmt.Fprintf(a.err, "Cảnh báo: không ghi được log: %v\n", err)
 		return
 	}
+	_ = os.Chmod(path, 0o600)
 	defer f.Close()
-	line := fmt.Sprintf("[%s] %-5s %-8s exit=%-3d %s\n", time.Now().Format("2006-01-02 15:04:05"), status, key, code, sanitizeLogCommand(command))
 	_, _ = f.WriteString(line)
 }
 

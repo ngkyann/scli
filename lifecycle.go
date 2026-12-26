@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -63,7 +62,56 @@ type semver struct {
 	major int
 	minor int
 	patch int
-	pre   string
+	pre   []string
+	build string
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidSemverIdent(s string, allowLeadingZero bool) bool {
+	if s == "" {
+		return false
+	}
+	allDigits := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isDigit := c >= '0' && c <= '9'
+		isAlpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-'
+		if !isDigit && !isAlpha {
+			return false
+		}
+		if !isDigit {
+			allDigits = false
+		}
+	}
+	if allDigits && !allowLeadingZero && len(s) > 1 && s[0] == '0' {
+		return false
+	}
+	return true
+}
+
+func parseSemverCorePart(s string) (int, bool) {
+	if !isASCIIDigits(s) {
+		return 0, false
+	}
+	if len(s) > 1 && s[0] == '0' {
+		return 0, false
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 func parseSemver(s string) (semver, bool) {
@@ -71,25 +119,44 @@ func parseSemver(s string) (semver, bool) {
 	if s == "" {
 		return semver{}, false
 	}
+	var build string
 	if i := strings.IndexByte(s, '+'); i >= 0 {
+		build = s[i+1:]
+		if build == "" {
+			return semver{}, false
+		}
+		for _, id := range strings.Split(build, ".") {
+			if !isValidSemverIdent(id, true) {
+				return semver{}, false
+			}
+		}
 		s = s[:i]
 	}
-	var pre string
+	var pre []string
 	if i := strings.IndexByte(s, '-'); i >= 0 {
-		pre = s[i+1:]
+		preStr := s[i+1:]
+		if preStr == "" {
+			return semver{}, false
+		}
+		pre = strings.Split(preStr, ".")
+		for _, id := range pre {
+			if !isValidSemverIdent(id, false) {
+				return semver{}, false
+			}
+		}
 		s = s[:i]
 	}
 	parts := strings.Split(s, ".")
 	if len(parts) != 3 {
 		return semver{}, false
 	}
-	maj, err1 := strconv.Atoi(parts[0])
-	min, err2 := strconv.Atoi(parts[1])
-	pat, err3 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil || maj < 0 || min < 0 || pat < 0 {
+	maj, ok1 := parseSemverCorePart(parts[0])
+	min, ok2 := parseSemverCorePart(parts[1])
+	pat, ok3 := parseSemverCorePart(parts[2])
+	if !ok1 || !ok2 || !ok3 {
 		return semver{}, false
 	}
-	return semver{major: maj, minor: min, patch: pat, pre: pre}, true
+	return semver{major: maj, minor: min, patch: pat, pre: pre, build: build}, true
 }
 
 func compareSemver(aStr, bStr string) (int, bool) {
@@ -107,19 +174,48 @@ func compareSemver(aStr, bStr string) (int, bool) {
 	if a.patch != b.patch {
 		return cmpInt(a.patch, b.patch), true
 	}
-	if a.pre == b.pre {
+	if len(a.pre) == 0 && len(b.pre) == 0 {
 		return 0, true
 	}
-	if a.pre == "" {
+	if len(a.pre) == 0 {
 		return 1, true
 	}
-	if b.pre == "" {
+	if len(b.pre) == 0 {
 		return -1, true
 	}
-	if a.pre < b.pre {
-		return -1, true
+	limit := len(a.pre)
+	if len(b.pre) < limit {
+		limit = len(b.pre)
 	}
-	return 1, true
+	for i := 0; i < limit; i++ {
+		idA, idB := a.pre[i], b.pre[i]
+		numA, numB := isASCIIDigits(idA), isASCIIDigits(idB)
+		if numA && numB {
+			if len(idA) != len(idB) {
+				return cmpInt(len(idA), len(idB)), true
+			}
+			if idA != idB {
+				if idA < idB {
+					return -1, true
+				}
+				return 1, true
+			}
+			continue
+		}
+		if numA != numB {
+			if numA {
+				return -1, true
+			}
+			return 1, true
+		}
+		if idA != idB {
+			if idA < idB {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	return cmpInt(len(a.pre), len(b.pre)), true
 }
 
 func cmpInt(a, b int) int {
@@ -175,6 +271,15 @@ func verifyFileSHA256(path, expectedHex string) error {
 
 func escapeBatchPath(path string) string {
 	return strings.ReplaceAll(path, "%", "%%")
+}
+
+func validateBatchPath(paths ...string) error {
+	for _, p := range paths {
+		if strings.ContainsAny(p, "\"\r\n\x00") {
+			return errors.New("đường dẫn chứa ký tự không hợp lệ cho script Windows")
+		}
+	}
+	return nil
 }
 
 func (a *app) newGitHubRequest(url, accept string) (*http.Request, error) {
@@ -366,12 +471,17 @@ func (a *app) update(args []string) int {
 		return 0
 	}
 
-	if strings.ContainsAny(tmpPath+a.exe, `"`) {
+	if err := validateBatchPath(tmpPath, a.exe); err != nil {
 		_ = os.Remove(tmpPath)
 		fmt.Fprintln(a.err, "Đường dẫn executable chứa ký tự không hợp lệ.")
 		return 1
 	}
 	batPath := tmpPath + ".bat"
+	if err := validateBatchPath(batPath); err != nil {
+		_ = os.Remove(tmpPath)
+		fmt.Fprintln(a.err, "Đường dẫn script cập nhật chứa ký tự không hợp lệ.")
+		return 1
+	}
 	content := "@echo off\r\n" +
 		"timeout /t 2 /nobreak >nul\r\n" +
 		"move /y \"" + escapeBatchPath(tmpPath) + "\" \"" + escapeBatchPath(a.exe) + "\" >nul\r\n" +
@@ -381,8 +491,7 @@ func (a *app) update(args []string) int {
 		fmt.Fprintf(a.err, "Không tạo được script cập nhật: %v\n", err)
 		return 1
 	}
-	cmd := exec.Command("cmd.exe", "/c", "start", "", "/b", batPath)
-	if err := cmd.Start(); err != nil {
+	if err := startWindowsHiddenBatch(batPath); err != nil {
 		_ = os.Remove(tmpPath)
 		_ = os.Remove(batPath)
 		fmt.Fprintf(a.err, "Không khởi chạy được trình cập nhật: %v\n", err)
@@ -392,24 +501,74 @@ func (a *app) update(args []string) int {
 	return 0
 }
 
+func (a *app) privateDirsForUninstall() []string {
+	seen := map[string]bool{}
+	var dirs []string
+	add := func(dir string) {
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		key := normalizeDirForCompare(clean)
+		if seen[key] {
+			return
+		}
+		if info, err := os.Stat(clean); err == nil && info.IsDir() {
+			seen[key] = true
+			dirs = append(dirs, clean)
+		}
+	}
+	if privPath, ok := a.privatePath(); ok {
+		add(filepath.Dir(privPath))
+	}
+	add(filepath.Join(filepath.Dir(a.publicPath()), ".scli"))
+	add(filepath.Join(a.cwd, ".scli"))
+	return dirs
+}
+
+func (a *app) removePrivateDirsForUninstall(dirs []string) {
+	exeClean := normalizeDirForCompare(filepath.Clean(a.exe))
+	for _, dir := range dirs {
+		dirPrefix := normalizeDirForCompare(dir) + string(filepath.Separator)
+		if strings.HasPrefix(exeClean, dirPrefix) {
+			// Rare edge case: binary itself sits inside .scli/. Remove dict & logs only.
+			_ = os.Remove(filepath.Join(dir, "private.toml"))
+			privLog := filepath.Join(dir, "log.txt")
+			_ = os.Remove(privLog)
+			removeLogBackups(privLog)
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(a.err, "Cảnh báo: không xóa được thư mục private %s: %v\n", dir, err)
+		}
+	}
+}
+
 func (a *app) uninstall(args []string) int {
 	if hasHelpFlag(args) {
 		a.printSubcommandHelp("uninstall")
 		return 0
 	}
 	assumeYes := false
+	removeAll := false
 	for _, arg := range args {
 		switch arg {
 		case "-y", "--yes":
 			assumeYes = true
+		case "-a", "--all":
+			removeAll = true
 		default:
-			fmt.Fprintln(a.err, "Cú pháp: scli uninstall [-y|--yes]")
+			fmt.Fprintln(a.err, "Cú pháp: scli uninstall [-y|--yes] [-a|--all]")
 			return 2
 		}
 	}
 
 	if !assumeYes {
-		fmt.Fprint(a.err, "Bạn có chắc muốn gỡ SCLI khỏi máy? Các file public.toml và log.txt cạnh binary sẽ bị xóa. (y/N): ")
+		if removeAll {
+			fmt.Fprint(a.err, "Bạn có chắc muốn gỡ toàn bộ SCLI khỏi máy (gồm binary, public.toml, log.txt và thư mục .scli private)? (y/N): ")
+		} else {
+			fmt.Fprint(a.err, "Bạn có chắc muốn gỡ SCLI khỏi máy? Các file public.toml và log.txt cạnh binary sẽ bị xóa. (y/N): ")
+		}
 		answer, _ := a.in.ReadString('\n')
 		if !isYes(answer) {
 			fmt.Fprintln(a.out, "Đã hủy gỡ cài đặt.")
@@ -419,16 +578,20 @@ func (a *app) uninstall(args []string) int {
 
 	publicPath := a.publicPath()
 	logPath := filepath.Join(filepath.Dir(publicPath), "log.txt")
+	if removeAll {
+		a.removePrivateDirsForUninstall(a.privateDirsForUninstall())
+	}
+	removeLogBackups(logPath)
 
 	if runtime.GOOS == "windows" {
 		if err := a.updateWindowsUserPath(filepath.Dir(a.exe), true); err != nil {
 			fmt.Fprintf(a.err, "Cảnh báo: không xóa SCLI khỏi PATH người dùng: %v\n", err)
 		}
-		if strings.ContainsAny(a.exe+publicPath+logPath, `"`) {
+		batPath := filepath.Join(filepath.Dir(a.exe), ".scli-uninstall-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".bat")
+		if err := validateBatchPath(a.exe, publicPath, logPath, batPath); err != nil {
 			fmt.Fprintln(a.err, "Đường dẫn chứa ký tự không hợp lệ.")
 			return 1
 		}
-		batPath := filepath.Join(filepath.Dir(a.exe), ".scli-uninstall-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".bat")
 		content := "@echo off\r\n" +
 			"timeout /t 2 /nobreak >nul\r\n" +
 			"del /q /f \"" + escapeBatchPath(a.exe) + "\" >nul 2>&1\r\n" +
@@ -439,8 +602,7 @@ func (a *app) uninstall(args []string) int {
 			fmt.Fprintf(a.err, "Không tạo được script gỡ cài đặt: %v\n", err)
 			return 1
 		}
-		cmd := exec.Command("cmd.exe", "/c", "start", "", "/b", batPath)
-		if err := cmd.Start(); err != nil {
+		if err := startWindowsHiddenBatch(batPath); err != nil {
 			_ = os.Remove(batPath)
 			fmt.Fprintf(a.err, "Không khởi chạy được trình gỡ cài đặt: %v\n", err)
 			return 1

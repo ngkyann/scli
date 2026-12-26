@@ -97,11 +97,11 @@ func TestPrivateMissingPrintsErrorAndUnknownArgValidatedBeforePrompt(t *testing.
 		t.Fatalf("should not prompt before validating args; stdout=%q stderr=%q", stdout2.String(), stderr2.String())
 	}
 
-	// Interactive prompt must go to stderr so stdout stays clean.
+	// Interactive prompt must go to stderr so stdout stays clean (and spaces are shell-quoted).
 	a3, stdout3, stderr3 := newCapturedApp(t, "hello world\n")
-	val, err := a3.expand(`echo {msg}`, nil, false)
-	if err != nil || val != "echo hello world" {
-		t.Fatalf("expand = %q, %v", val, err)
+	val, err := a3.expandForShell(`echo {msg}`, nil, false, "bash")
+	if err != nil || val != "echo 'hello world'" {
+		t.Fatalf("expandForShell = %q, %v", val, err)
 	}
 	if stdout3.Len() != 0 {
 		t.Fatalf("prompt leaked to stdout: %q", stdout3.String())
@@ -156,19 +156,28 @@ func TestSetYesEditRenameRemoveAndSuggestions(t *testing.T) {
 	if !strings.Contains(stdout.String(), "Không có thay đổi") {
 		t.Fatalf("expected no-change message, got %q", stdout.String())
 	}
-	// Rename old = new and rm typo suggestion.
-	if code := a.run([]string{"rn", "deploy", "=", "ship"}); code != 0 {
-		t.Fatalf("rn: %d %s", code, stderr.String())
+	// Rename old = new and remove typo suggestion.
+	if code := a.run([]string{"rename", "deploy", "=", "ship"}); code != 0 {
+		t.Fatalf("rename: %d %s", code, stderr.String())
 	}
 	stderr.Reset()
-	if code := a.run([]string{"rm", "shpi"}); code != 2 {
-		t.Fatalf("rm typo: %d", code)
+	if code := a.run([]string{"remove", "shpi"}); code != 2 {
+		t.Fatalf("remove typo: %d", code)
 	}
 	if !strings.Contains(stderr.String(), `"ship"`) {
 		t.Fatalf("expected suggestion for ship, got %q", stderr.String())
 	}
-	if code := a.run([]string{"rm", "ship"}); code != 0 {
-		t.Fatalf("rm: %d", code)
+	if code := a.run([]string{"remove", "ship"}); code != 0 {
+		t.Fatalf("remove: %d", code)
+	}
+	// Old abbreviated commands rm/rn must no longer be treated as builtins.
+	stderr.Reset()
+	if code := a.run([]string{"rm", "ship"}); code != 2 {
+		t.Fatalf("legacy rm code = %d, want 2", code)
+	}
+	stderr.Reset()
+	if code := a.run([]string{"rn", "a", "=", "b"}); code != 2 {
+		t.Fatalf("legacy rn code = %d, want 2", code)
 	}
 }
 
@@ -289,7 +298,8 @@ func TestSubcommandHelpAndConflictingScopeFlags(t *testing.T) {
 		{"doctor", "--help"},
 		{"completion", "--help"},
 		{"update", "--help"},
-		{"help", "rn"},
+		{"help", "rename"},
+		{"help", "remove"},
 	} {
 		stdout.Reset()
 		if code := a.run(args); code != 0 || stdout.Len() == 0 {
@@ -579,5 +589,479 @@ func TestMergePathEntriesAndShellHelpers(t *testing.T) {
 	}
 	if _, ok := matchKnownShellArgs("notepad.exe"); ok {
 		t.Fatal("notepad.exe should not match known shell")
+	}
+}
+
+func TestShellSpecificPlaceholderQuotingAndRawMode(t *testing.T) {
+	a, _, _ := newCapturedApp(t, "")
+
+	// Unquoted data placeholders use shell-specific quoting rules.
+	cases := []struct {
+		shell string
+		tpl   string
+		val   string
+		want  string
+	}{
+		{"bash", `echo {msg}`, "hello world", `echo 'hello world'`},
+		{"bash", `echo {msg}`, "it's $(id) & `uname`", `echo 'it'\''s $(id) & ` + "`uname`'"},
+		{"bash", `echo {msg}`, "Tiếng Việt 🚀", `echo 'Tiếng Việt 🚀'`},
+		{"bash", `echo {msg}`, "", `echo ''`},
+		{"bash", `echo {msg}`, "main", `echo main`},
+		{"bash", `git commit -m "{msg}"`, `fix "bug" $(id)`, `git commit -m "fix \"bug\" \$(id)"`},
+		{"bash", `echo '{msg}'`, "it's ok", `echo 'it'\''s ok'`},
+
+		{"fish", `echo {msg}`, `a\b'c`, `echo 'a\\b\'c'`},
+		{"fish", `echo "{msg}"`, `a\"$b`, `echo "a\\\"\$b"`},
+
+		{"powershell.exe", `echo {msg}`, "hello world", `echo 'hello world'`},
+		{"powershell.exe", `echo {msg}`, "it's $(calc) & $env:OS", `echo 'it''s $(calc) & $env:OS'`},
+		{"powershell.exe", `echo {msg}`, "curly\u2019quote", "echo 'curly\u2019\u2019quote'"},
+		{"powershell.exe", `echo {msg}`, "Tiếng Việt 🚀", `echo 'Tiếng Việt 🚀'`},
+		{"powershell.exe", `echo "{msg}"`, "a\"b $x `t \u201c", "echo \"a`\"b `$x ``t `\u201c\""},
+
+		{"cmd.exe", `echo {msg}`, "hello world", `echo "hello world"`},
+		{"cmd.exe", `echo {msg}`, `a"b & calc`, `echo "a"\^""b & calc"`},
+		{"cmd.exe", `echo {msg}`, `%OS% & !OS!`, `echo ^%"OS"^%" & "^!"OS"^!`},
+		{"cmd.exe", `echo {msg}`, `C:\dir\`, `echo "C:\dir\\"`},
+		{"cmd.exe", `echo "{msg}"`, `fix "bug" %OS%`, `echo "fix "\^""bug"\^"" "^%"OS"^%""`},
+		{"cmd.exe", `echo {msg}`, "Tiếng Việt", `echo "Tiếng Việt"`},
+	}
+	for _, tc := range cases {
+		got, err := a.expandForShell(tc.tpl, map[string]string{"msg": tc.val}, false, tc.shell)
+		if err != nil {
+			t.Errorf("expandForShell(%q, %q, %q) err = %v", tc.shell, tc.tpl, tc.val, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("expandForShell(%q, %q, %q) = %q, want %q", tc.shell, tc.tpl, tc.val, got, tc.want)
+		}
+	}
+
+	// Raw placeholders bypass quoting intentionally ({!name} and {raw:name}).
+	for _, tpl := range []string{`go test {!flags}`, `go test {raw:flags}`} {
+		if err := validatePlaceholders(tpl); err != nil {
+			t.Fatalf("validatePlaceholders(%q): %v", tpl, err)
+		}
+		got, err := a.expandForShell(tpl, map[string]string{"flags": "-v -run TestFoo"}, false, "bash")
+		if err != nil || got != "go test -v -run TestFoo" {
+			t.Fatalf("raw expand(%q) = %q, %v", tpl, got, err)
+		}
+	}
+
+	// CMD rejects newlines in data placeholders, while all shells reject NUL bytes.
+	if _, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "line1\nline2"}, false, "cmd.exe"); err == nil {
+		t.Fatal("expected CMD to reject newline in data placeholder")
+	}
+	if _, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "bad\x00val"}, false, "bash"); err == nil {
+		t.Fatal("expected NUL byte to be rejected")
+	}
+	// Invalid placeholder prefixes must still fail validation.
+	for _, bad := range []string{`echo {!!cmd}`, `echo {unknown:cmd}`, `echo {**sec}`} {
+		if err := validatePlaceholders(bad); err == nil {
+			t.Errorf("validatePlaceholders(%q) should fail", bad)
+		}
+	}
+
+	// Real shell execution injection prevention check.
+	marker := filepath.Join(t.TempDir(), "pwned.txt")
+	t.Setenv("SCLI_SHELL", "")
+	if runtime.GOOS == "windows" {
+		// CMD injection attempt
+		t.Setenv("SCLI_SHELL", "cmd.exe")
+		if err := os.WriteFile(a.publicPath(), []byte("say = 'echo {msg}'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code := a.run([]string{"say", "msg=hi & echo pwned > " + marker}); code != 0 {
+			t.Fatalf("cmd safe run failed with code %d", code)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("CMD shell injection created marker file!")
+		}
+		// PowerShell injection attempt
+		t.Setenv("SCLI_SHELL", "powershell")
+		if code := a.run([]string{"say", "msg=hi; New-Item -Path '" + marker + "' -ItemType File"}); code != 0 {
+			t.Fatalf("powershell safe run failed with code %d", code)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("PowerShell injection created marker file!")
+		}
+	} else {
+		t.Setenv("SCLI_SHELL", "/bin/sh")
+		if err := os.WriteFile(a.publicPath(), []byte("say = 'echo {msg}'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code := a.run([]string{"say", "msg=hi; touch " + marker}); code != 0 {
+			t.Fatalf("sh safe run failed with code %d", code)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("POSIX shell injection created marker file!")
+		}
+	}
+}
+
+func TestSensitivePlaceholdersNoLogAndRotation(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+	if runtime.GOOS == "windows" {
+		t.Setenv("SCLI_SHELL", "cmd.exe")
+	} else {
+		t.Setenv("SCLI_SHELL", "/bin/sh")
+	}
+
+	// Secret placeholders {*token}, {secret:key}, and runtime SECRET(...) must redact logs.
+	tpl := `echo {user} {*token} {secret:api} {!*rawsec}`
+	if err := validatePlaceholders(tpl); err != nil {
+		t.Fatalf("validatePlaceholders: %v", err)
+	}
+	execCmd, logCmd, err := a.expandDetailed(tpl, map[string]string{
+		"user":   "SECRET(alice-secret)",
+		"token":  "tok-12345",
+		"api":    "api-99999",
+		"rawsec": "raw-secret-val",
+	}, false, "bash")
+	if err != nil {
+		t.Fatalf("expandDetailed: %v", err)
+	}
+	if !strings.Contains(execCmd, "tok-12345") || !strings.Contains(execCmd, "api-99999") || !strings.Contains(execCmd, "alice-secret") || !strings.Contains(execCmd, "raw-secret-val") {
+		t.Fatalf("execCmd missing actual values: %q", execCmd)
+	}
+	for _, secret := range []string{"tok-12345", "api-99999", "alice-secret", "raw-secret-val"} {
+		if strings.Contains(logCmd, secret) {
+			t.Fatalf("logCmd leaked secret %q: %q", secret, logCmd)
+		}
+	}
+	if strings.Count(logCmd, "***") != 4 {
+		t.Fatalf("expected 4 redacted markers in logCmd, got %q", logCmd)
+	}
+
+	// Per-shortcut --no-log persisted via [_no_log], preserved across saveDict, migrated on rename.
+	if code := a.run([]string{"-g", "add", "--no-log", "login=echo {*tok}"}); code != 0 {
+		t.Fatalf("add --no-log: %d %s", code, stderr.String())
+	}
+	if code := a.run([]string{"login", "tok=my-super-secret"}); code != 0 {
+		t.Fatalf("run login: %d %s", code, stderr.String())
+	}
+	pubLog := filepath.Join(filepath.Dir(a.publicPath()), "log.txt")
+	if _, err := os.Stat(pubLog); !os.IsNotExist(err) {
+		t.Fatalf("no-log shortcut created log.txt unexpectedly")
+	}
+
+	// which --json reflects no_log and placeholder flags.
+	stdout.Reset()
+	if code := a.run([]string{"which", "--json", "login"}); code != 0 {
+		t.Fatalf("which login: %d", code)
+	}
+	var w whichResult
+	if err := json.Unmarshal(stdout.Bytes(), &w); err != nil {
+		t.Fatalf("which JSON: %v", err)
+	}
+	if !w.NoLog || len(w.Placeholders) != 1 || !w.Placeholders[0].Secret {
+		t.Fatalf("unexpected whichResult: %+v", w)
+	}
+
+	// rename migrates _no_log; edit --log re-enables logging.
+	if code := a.run([]string{"-g", "rename", "login", "=", "auth"}); code != 0 {
+		t.Fatalf("rename: %d %s", code, stderr.String())
+	}
+	state, err := a.loadDictState(a.publicPath())
+	if err != nil || !state.noLog["auth"] || state.noLog["login"] {
+		t.Fatalf("_no_log not migrated on rename: %+v err=%v", state.noLog, err)
+	}
+	if code := a.run([]string{"-g", "edit", "--log", "auth"}); code != 0 {
+		t.Fatalf("edit --log: %d %s", code, stderr.String())
+	}
+	if code := a.run([]string{"auth", "tok=super-secret-value"}); code != 0 {
+		t.Fatalf("run auth: %d", code)
+	}
+	// Runtime --no-log flag skips logging even when shortcut logging is enabled.
+	if code := a.run([]string{"auth", "--no-log", "tok=never-logged"}); code != 0 {
+		t.Fatalf("run auth --no-log: %d", code)
+	}
+	logBytes, err := os.ReadFile(pubLog)
+	if err != nil {
+		t.Fatalf("read pubLog: %v", err)
+	}
+	if strings.Contains(string(logBytes), "super-secret-value") || strings.Contains(string(logBytes), "never-logged") || !strings.Contains(string(logBytes), "***") {
+		t.Fatalf("unexpected log content: %q", string(logBytes))
+	}
+
+	// Log ANSI/control character sanitization.
+	a.logRecord(scopePublic, "OK", "ansi", 0, "echo \x1b[31mred\x1b[0m")
+	logBytes, _ = os.ReadFile(pubLog)
+	if strings.ContainsRune(string(logBytes), '\x1b') {
+		t.Fatalf("raw ESC byte leaked to log: %q", string(logBytes))
+	}
+	if !strings.Contains(string(logBytes), `\x1b[31m`) {
+		t.Fatalf("escaped ESC sequence missing: %q", string(logBytes))
+	}
+
+	// Log rotation and clear removing backups.
+	t.Setenv("SCLI_LOG_MAX_BYTES", "120")
+	t.Setenv("SCLI_LOG_MAX_BACKUPS", "2")
+	for i := 0; i < 6; i++ {
+		a.logRecord(scopePublic, "OK", "rot", 0, fmt.Sprintf("echo payload-number-%d-padding-text", i))
+	}
+	if _, err := os.Stat(pubLog + ".1"); err != nil {
+		t.Fatalf("expected rotated backup .1: %v", err)
+	}
+	if _, err := os.Stat(pubLog + ".3"); !os.IsNotExist(err) {
+		t.Fatalf("expected backup .3 to be capped by maxBackups=2")
+	}
+	if code := a.run([]string{"-g", "log", "-c"}); code != 0 {
+		t.Fatalf("log -c: %d", code)
+	}
+	if _, err := os.Stat(pubLog + ".1"); !os.IsNotExist(err) {
+		t.Fatalf("log -c did not remove rotated backup .1")
+	}
+}
+
+func TestPrivatePermissionsAndUninstallAll(t *testing.T) {
+	a, _, stderr := newCapturedApp(t, "")
+	if code := a.initPrivate(nil); code != 0 {
+		t.Fatalf("initPrivate: %d %s", code, stderr.String())
+	}
+	privPath, ok := a.privatePath()
+	if !ok {
+		t.Fatal("privatePath missing")
+	}
+	privData, err := os.ReadFile(privPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(privData), "Do not store passwords") {
+		t.Fatalf("private.toml missing security notice: %q", string(privData))
+	}
+	if runtime.GOOS != "windows" {
+		dirInfo, _ := os.Stat(filepath.Dir(privPath))
+		fileInfo, _ := os.Stat(privPath)
+		if dirInfo.Mode().Perm() != 0o700 {
+			t.Fatalf(".scli mode = %04o, want 0700", dirInfo.Mode().Perm())
+		}
+		if fileInfo.Mode().Perm() != 0o600 {
+			t.Fatalf("private.toml mode = %04o, want 0600", fileInfo.Mode().Perm())
+		}
+		// Doctor warns when permissions are broadened.
+		_ = os.Chmod(privPath, 0o644)
+		if code := a.run([]string{"doctor"}); code != 0 {
+			t.Fatalf("doctor: %d", code)
+		}
+		// saveDict restores 0600 on private.toml.
+		if err := a.saveDict(privPath, map[string]string{"hi": "echo hi"}); err != nil {
+			t.Fatal(err)
+		}
+		fileInfo, _ = os.Stat(privPath)
+		if fileInfo.Mode().Perm() != 0o600 {
+			t.Fatalf("saveDict private.toml mode = %04o, want 0600", fileInfo.Mode().Perm())
+		}
+	}
+
+	// Uninstall without -a keeps .scli intact; uninstall -y -a deletes .scli too.
+	if err := os.WriteFile(a.exe, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.publicPath(), []byte("hello = 'echo hi'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.logRecord(scopePrivate, "OK", "test", 0, "echo priv")
+
+	// Reject batch injection chars.
+	if err := validateBatchPath("C:\\bad\"path\\scli.exe"); err == nil {
+		t.Fatal("validateBatchPath accepted quote")
+	}
+	if err := validateBatchPath("C:\\bad\npath\\scli.exe"); err == nil {
+		t.Fatal("validateBatchPath accepted newline")
+	}
+
+	// Test uninstall -y -a removes private .scli on ALL platforms (including Windows).
+	if runtime.GOOS == "windows" {
+		// Isolate Windows test without mutating real HKCU Path by ensuring dir isn't in user PATH,
+		// or test privateDirsForUninstall + removePrivateDirsForUninstall directly plus flag validation.
+		a.removePrivateDirsForUninstall(a.privateDirsForUninstall())
+	} else {
+		if code := a.run([]string{"uninstall", "-y", "-a"}); code != 0 {
+			t.Fatalf("uninstall -y -a: %d %s", code, stderr.String())
+		}
+		for _, p := range []string{a.exe, a.publicPath(), filepath.Dir(privPath)} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Errorf("uninstall -a did not remove %s: %v", p, err)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Dir(privPath)); !os.IsNotExist(err) {
+		t.Fatalf(".scli directory still exists after uninstall -a: %v", err)
+	}
+}
+
+func TestSemver2Compliance(t *testing.T) {
+	// Official SemVer 2.0.0 precedence chain:
+	// 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0
+	chain := []string{
+		"1.0.0-alpha",
+		"1.0.0-alpha.1",
+		"1.0.0-alpha.beta",
+		"1.0.0-beta",
+		"1.0.0-beta.2",
+		"1.0.0-beta.11",
+		"1.0.0-rc.1",
+		"1.0.0",
+	}
+	for i := 0; i < len(chain)-1; i++ {
+		cmp, ok := compareSemver(chain[i], chain[i+1])
+		if !ok || cmp >= 0 {
+			t.Errorf("compareSemver(%q, %q) = %d, %v; want < 0", chain[i], chain[i+1], cmp, ok)
+		}
+		cmpRev, okRev := compareSemver(chain[i+1], chain[i])
+		if !okRev || cmpRev <= 0 {
+			t.Errorf("compareSemver(%q, %q) = %d, %v; want > 0", chain[i+1], chain[i], cmpRev, okRev)
+		}
+	}
+
+	// Numeric vs alphanumeric, alpha.2 vs alpha.10, huge numbers, and build metadata ignored.
+	pairs := []struct {
+		a, b string
+		want int
+	}{
+		{"1.0.0-alpha.2", "1.0.0-alpha.10", -1},
+		{"1.0.0-1", "1.0.0-alpha", -1},
+		{"1.0.0-2", "1.0.0-99999999999999999999999", -1},
+		{"1.0.0+20130313144700", "1.0.0+exp.sha.5114f85", 0},
+		{"v0.1.3-rc.2+build.01", "0.1.3-rc.10+build.02", -1},
+		{"0.1.3+001", "0.1.3+002", 0},
+	}
+	for _, p := range pairs {
+		got, ok := compareSemver(p.a, p.b)
+		if !ok || got != p.want {
+			t.Errorf("compareSemver(%q, %q) = (%d, %v), want (%d, true)", p.a, p.b, got, ok, p.want)
+		}
+	}
+
+	for _, bad := range []string{"", "1.0", "01.0.0", "1.0.0-", "1.0.0-01", "1.0.0+", "1.0.0-alpha..1", "1.0.0+bad$meta", "+1.0.0"} {
+		if _, ok := parseSemver(bad); ok {
+			t.Errorf("parseSemver(%q) should reject invalid SemVer 2.0.0", bad)
+		}
+	}
+}
+
+func TestTutorialBasicAdvanceAllAndInteractive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Setenv("SCLI_SHELL", "cmd.exe")
+	} else {
+		t.Setenv("SCLI_SHELL", "/bin/sh")
+	}
+
+	// Help, conflict validation, reserved key, and completion.
+	a, stdout, stderr := newCapturedApp(t, "")
+	if err := validateKey("tutorial"); err == nil {
+		t.Fatal("validateKey(\"tutorial\") should fail because tutorial is a builtin command")
+	}
+	if code := a.run([]string{"tutorial", "--help"}); code != 0 || !strings.Contains(stdout.String(), "--basic") || !strings.Contains(stdout.String(), "--advance") {
+		t.Fatalf("tutorial --help failed: code=%d out=%q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"__complete", "tutorial", ""}); code != 0 || !strings.Contains(stdout.String(), "--advance") || !strings.Contains(stdout.String(), "--basic") || !strings.Contains(stdout.String(), "--exit") || strings.Contains(stdout.String(), "--keep") {
+		t.Fatalf("__complete tutorial unexpected: code=%d out=%q", code, stdout.String())
+	}
+	stderr.Reset()
+	if code := a.run([]string{"tutorial", "--basic", "--advance"}); code != 2 {
+		t.Fatalf("conflicting track flags code = %d, want 2", code)
+	}
+	if code := a.run([]string{"tutorial", "--keep"}); code != 2 {
+		t.Fatalf("--keep should be rejected with code 2, got %d", code)
+	}
+	if code := a.run([]string{"tutorial", "--unknown"}); code != 2 {
+		t.Fatalf("unknown flag code = %d, want 2", code)
+	}
+	if code := a.run([]string{"tutorial", "--auto", "--interactive"}); code != 2 {
+		t.Fatalf("conflicting auto/interactive code = %d, want 2", code)
+	}
+	if code := a.run([]string{"tutorial", "--exit", "--basic"}); code != 2 {
+		t.Fatalf("conflicting --exit and --basic code = %d, want 2", code)
+	}
+
+	// --basic --auto runs 6 basic steps inside temp sandbox without touching real cwd/public.
+	aBasic, outBasic, errBasic := newCapturedApp(t, "")
+	if code := aBasic.run([]string{"tutorial", "--basic", "--auto"}); code != 0 {
+		t.Fatalf("tutorial --basic --auto: code=%d err=%q", code, errBasic.String())
+	}
+	basicOut := outBasic.String()
+	for _, want := range []string{"Cơ bản (--basic)", "[Bước 1/6]", "[Bước 6/6]", "Edited cleanly!", "SCLI user", "thu Hai", "Hoàn thành hướng dẫn SCLI!", "Đã dọn sạch thư mục tạm."} {
+		if !strings.Contains(basicOut, want) {
+			t.Errorf("basic tutorial output missing %q:\n%s", want, basicOut)
+		}
+	}
+	if _, err := os.Stat(aBasic.publicPath()); !os.IsNotExist(err) {
+		t.Fatalf("tutorial created real public.toml at %s", aBasic.publicPath())
+	}
+
+	// --advance --auto runs 6 advanced steps and keeps exported log inside sandbox only.
+	aAdv, outAdv, errAdv := newCapturedApp(t, "")
+	if code := aAdv.run([]string{"tutorial", "--advance", "--auto"}); code != 0 {
+		t.Fatalf("tutorial --advance --auto: code=%d err=%q", code, errAdv.String())
+	}
+	advOut := outAdv.String()
+	for _, want := range []string{"Nâng cao (--advance)", "[Bước 1/6]", "[Bước 6/6]", "PRIVATE project environment", "PUBLIC environment", "***", `"scope": "private"`} {
+		if !strings.Contains(advOut, want) {
+			t.Errorf("advance tutorial output missing %q:\n%s", want, advOut)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(aAdv.cwd, "tutorial-export.txt")); !os.IsNotExist(err) {
+		t.Fatalf("tutorial leaked tutorial-export.txt into real cwd!")
+	}
+	if _, err := os.Stat(filepath.Join(aAdv.cwd, ".scli")); !os.IsNotExist(err) {
+		t.Fatalf("tutorial leaked .scli into real cwd!")
+	}
+
+	// -a / --all --auto runs all 12 steps.
+	aAll, outAll, errAll := newCapturedApp(t, "")
+	if code := aAll.run([]string{"tutorial", "-a", "--auto"}); code != 0 {
+		t.Fatalf("tutorial -a --auto: code=%d err=%q", code, errAll.String())
+	}
+	if !strings.Contains(outAll.String(), "[Bước 1/12]") || !strings.Contains(outAll.String(), "[Bước 12/12]") {
+		t.Fatalf("expected 12 steps in tutorial -a, got:\n%s", outAll.String())
+	}
+
+	// Standalone `scli tutorial --exit` cleans up any lingering virtual sandbox folders.
+	staleSandbox, err := os.MkdirTemp("", "scli-tutorial-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(staleSandbox) })
+	aExit, outExit, errExit := newCapturedApp(t, "")
+	if code := aExit.run([]string{"tutorial", "--exit"}); code != 0 {
+		t.Fatalf("tutorial --exit: code=%d err=%q", code, errExit.String())
+	}
+	if _, err := os.Stat(staleSandbox); !os.IsNotExist(err) {
+		t.Fatalf("tutorial --exit did not remove %s: %v", staleSandbox, err)
+	}
+	if !strings.Contains(outExit.String(), "Đã thoát và dọn sạch") {
+		t.Fatalf("unexpected tutorial --exit output: %q", outExit.String())
+	}
+
+	// --interactive lets user run custom commands, blocks install/uninstall, skips, and quits via `scli tutorial --exit`.
+	userScript := strings.Join([]string{
+		"scli add custom='echo from-user-interactive'",
+		"scli custom",
+		"", // run step 1
+		"install",
+		"s",                    // skip step 2
+		"scli tutorial --exit", // exit virtual sandbox cleanly
+	}, "\n") + "\n"
+	aInt, outInt, _ := newCapturedApp(t, userScript)
+	if code := aInt.run([]string{"tutorial", "--basic", "--interactive"}); code != 0 {
+		t.Fatalf("tutorial --interactive: %d", code)
+	}
+	intOut := outInt.String()
+	for _, want := range []string{"from-user-interactive", `[Sandbox] Lệnh "install" được chặn`, "Đã bỏ qua bước này", "Đã thoát môi trường ảo tutorial."} {
+		if !strings.Contains(intOut, want) {
+			t.Errorf("interactive tutorial missing %q:\n%s", want, intOut)
+		}
+	}
+	for _, line := range strings.Split(intOut, "\n") {
+		if strings.HasPrefix(line, "Thư mục giả:") {
+			dir := strings.TrimSpace(strings.TrimPrefix(line, "Thư mục giả:"))
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatalf("sandbox dir %s still exists after tutorial --exit", dir)
+			}
+			break
+		}
 	}
 }

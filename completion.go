@@ -71,11 +71,15 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 	cmd := words[0]
 	prefix := words[len(words)-1]
 	switch cmd {
-	case "edit", "rm", "rn", "which":
+	case "remove", "rename", "which":
 		cands := a.collectShortcutKeys(sc)
 		if cmd == "which" {
 			cands = append(cands, "--json")
 		}
+		return filterPrefixUnique(cands, prefix)
+	case "edit":
+		cands := a.collectShortcutKeys(sc)
+		cands = append(cands, "--no-log", "--log", "-h", "--help")
 		return filterPrefixUnique(cands, prefix)
 	case "list":
 		return filterPrefixUnique([]string{"-v", "--view", "-e", "--edit", "--json", "-h", "--help"}, prefix)
@@ -83,19 +87,25 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 		return filterPrefixUnique([]string{"-n", "--lines", "-c", "--clear", "-e", "--export", "-o", "--output", "--json", "-h", "--help"}, prefix)
 	case "update":
 		return filterPrefixUnique([]string{"--check", "-h", "--help"}, prefix)
-	case "set", "uninstall":
-		return filterPrefixUnique([]string{"-y", "--yes", "-h", "--help"}, prefix)
+	case "set":
+		return filterPrefixUnique([]string{"-y", "--yes", "--no-log", "--log", "-h", "--help"}, prefix)
+	case "uninstall":
+		return filterPrefixUnique([]string{"-y", "--yes", "-a", "--all", "-h", "--help"}, prefix)
 	case "doctor":
 		return filterPrefixUnique([]string{"--json", "-h", "--help"}, prefix)
-	case "add", "init", "install":
+	case "add":
+		return filterPrefixUnique([]string{"--no-log", "-h", "--help"}, prefix)
+	case "init", "install":
 		return filterPrefixUnique([]string{"-h", "--help"}, prefix)
 	case "completion":
 		return filterPrefixUnique([]string{"bash", "zsh", "fish", "powershell", "-h", "--help"}, prefix)
+	case "tutorial":
+		return filterPrefixUnique([]string{"--basic", "--advance", "--all", "-a", "--auto", "-i", "--interactive", "--exit", "-h", "--help"}, prefix)
 	case "help":
 		return filterPrefixUnique(builtinCommands(), prefix)
 	default:
 		// Completing flags or placeholder assignments for a shortcut.
-		cands := []string{"-s", "--show", "-t", "--test", "--skip", "-h", "--help"}
+		cands := []string{"-s", "--show", "-t", "--test", "--skip", "--no-log", "-h", "--help"}
 		if command, ok := a.lookupShortcutBestEffort(sc, cmd); ok {
 			ps, _ := parsePlaceholders(command)
 			for _, p := range ps {
@@ -146,7 +156,9 @@ func (a *app) collectShortcutKeys(sc scope) []string {
 	}
 	keys := make([]string, 0, len(seen))
 	for k := range seen {
-		keys = append(keys, k)
+		if keyRE.MatchString(k) {
+			keys = append(keys, k)
+		}
 	}
 	sort.Strings(keys)
 	return keys

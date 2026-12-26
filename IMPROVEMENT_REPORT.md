@@ -1,9 +1,32 @@
 # Báo cáo cải tiến SCLI theo chuẩn CLI hiện đại
 
-- **Dự án:** `scli` (`d:\SHARED\Github\scli`)
-- **Phiên bản:** `0.1.1` (đã đồng bộ `appVersion` trong code với file `Version`)
-- **Ngày thực hiện:** 2026-12-23
+- **Dự án:** `scli` (`d:\Github\scli`)
+- **Phiên bản:** `0.1.4` (đã đồng bộ `appVersion` và toàn bộ file tài liệu/cấu hình với `Version`)
+- **Ngày cập nhật:** 2026-12-26
 - **Nguyên tắc:** Không thêm thư viện ngoài (chỉ dùng Go stdlib + `github.com/BurntSushi/toml v1.4.0`), tương thích Go 1.21+, giữ toàn bộ hành vi và bản sắc riêng của `scli`.
+
+---
+
+## 0. Bản cập nhật bảo mật, chuẩn hóa & Tutorial `0.1.4` (2026-12-26)
+
+1. **Đồng bộ phiên bản `0.1.4`:** Cập nhật đồng nhất tham chiếu phiên bản trong [Version](file:///d:/Github/scli/Version), [release.yml](file:///d:/Github/scli/.github/workflows/release.yml), [build-msi.ps1](file:///d:/Github/scli/installer/build-msi.ps1), [generate-manifest.ps1](file:///d:/Github/scli/winget/generate-manifest.ps1) và tài liệu.
+2. **Đổi tên lệnh rút gọn sang đầy đủ:** `rn` → `rename`, `rm` → `remove` trong CLI, completion, `systemCommands`, tài liệu và test.
+3. **`scli uninstall -a` / `--all`:** Hỗ trợ xóa toàn bộ cả public (`binary`, `public.toml`, `log.txt`, bản xoay vòng, Windows User `PATH`) lẫn thư mục `.scli/` private (`private.toml`, `.scli/log.txt`).
+4. **Placeholder an toàn & quoting theo từng shell (`runner.go`, `shell_windows.go`):**
+   - Tách bạch placeholder dữ liệu `{name}` / `{name=default}` (mặc định tự động quote/escape riêng cho POSIX/Bash, Fish, PowerShell và CMD, nhận diện ngữ cảnh trong/ngoài dấu nháy, chống Unicode curly-quote trên PowerShell và khắc phục escaping `cmd.exe /d /s /c` qua `SysProcAttr.CmdLine`) với placeholder raw command `{!name}` / `{raw:name}`.
+   - Chặn byte NUL trên mọi shell và ký tự xuống dòng trong data placeholder trên CMD.
+   - Gia cố tạo `.bat` trong `update`/`uninstall` (`validateBatchPath`, `cmd.exe /d /c`, quote `batPath`).
+5. **Quyền truy cập private dictionary (`dict.go`, `doctor.go`):** Tạo `.scli/` với quyền `0700` và `private.toml` / `log.txt` với quyền `0600` trên Unix; bổ sung kiểm tra quyền trong `scli doctor` và ghi rõ trong tài liệu rằng *private* là phạm vi theo project (không mã hóa), không lưu mật khẩu/token/API key trực tiếp trong dict.
+6. **Chống rò rỉ dữ liệu nhạy cảm & xoay vòng log (`commands.go`, `dict.go`, `runner.go`):**
+   - Bổ sung placeholder nhạy cảm `{*name}` / `{secret:name}` và `SECRET(...)` (tự ẩn thành `***` khi ghi log).
+   - Bổ sung tùy chọn tắt log theo từng shortcut (`add --no-log`, `set --no-log|--log`, `edit --no-log|--log`, lưu trong `[_no_log]`) và cờ `--no-log` lúc chạy.
+   - Escape ký tự điều khiển ANSI/ASCII trong log và tự động xoay vòng log (mặc định `1 MiB`, tối đa `3` bản sao lưu `log.txt.1`..`log.txt.3`, chỉnh qua `SCLI_LOG_MAX_BYTES`/`SCLI_LOG_MAX_BACKUPS`).
+7. **Tuân thủ đầy đủ SemVer 2.0.0 (`lifecycle.go`):** So sánh từng identifier pre-release theo đúng quy tắc số vs chữ (ví dụ `alpha.2 < alpha.10`, `1 < alpha`), từ chối leading zero và bỏ qua build metadata khi xếp hạng ưu tiên.
+8. **Chế độ học & thực hành trong sandbox (`tutorial.go`):** Bổ sung `scli tutorial` (`--basic`, `--advance`, `--all`/`-a`, `--auto`, `--interactive`, `--exit`) tạo thư mục tạm cô lập hoàn toàn và luôn tự dọn sạch khi thoát (không giữ file tạm để tránh lỗi tồn đọng).
+
+---
+
+*(Lịch sử đợt tái cấu trúc nền tảng 0.1.1 ngày 2026-12-23:)*
 
 ---
 
@@ -14,7 +37,7 @@ Trong quá trình nâng cấp, các đặc điểm cốt lõi tạo nên bản s
 - **Ngôn ngữ tiếng Việt trực diện, súc tích:** Thông báo lỗi, hướng dẫn và kết quả ngắn gọn, dễ hiểu.
 - **Một binary duy nhất, khởi động tức thì:** Không đưa framework nặng như Cobra/Viper vào project; giữ dependency tối thiểu.
 - **Mô hình Public / Private dictionary:** `public.toml` cạnh binary và `.scli/private.toml` dò ngược lên từ thư mục hiện tại; Private override Public theo mặc định, đi kèm `-g`/`--public`/`--global` và `-p`/`--private`.
-- **Cú pháp đặc trưng:** `add k=v`, `set k=v`, `edit <key>`, `rn old = new`, `rm <key>`, `list [-v|-e]`, `log [-n N|-c|-e]` và legacy `PATH=<file>`.
+- **Cú pháp đặc trưng (từ 0.1.4 dùng từ đầy đủ cho `rename`/`remove`):** `add k=v`, `set k=v`, `edit <key>`, `rename old = new` (trước đây là `rn`), `remove <key>` (trước đây là `rm`), `list [-v|-e]`, `log [-n N|-c|-e]` và legacy `PATH=<file>`.
 - **Placeholder có kiểu:** `{name}`, `{name=default}`, `NUM(...)` (kể cả dấu phẩy thập phân `12,9`), `STR(...)`, giữ nguyên `${SHELL_VAR}`, cờ `-s`/`--show`, `-t`/`--test`, `--skip`.
 - **Tự phát hiện shell & override:** Giữ nguyên thứ tự ưu tiên `MSYSTEM` → `PROMPT` (CMD) → `PSModulePath` (PowerShell) và các biến `SCLI_SHELL`, `SCLI_EDITOR`, `EDITOR`.
 - **Quy ước exit code:** `2` cho lỗi của SCLI; giữ nguyên exit code của tiến trình shell khi chạy shortcut.

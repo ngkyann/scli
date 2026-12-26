@@ -15,12 +15,12 @@ SCLI là công cụ CLI gọn nhẹ (một binary duy nhất, không phụ thu�
 
 - **Cú pháp tối giản:** chạy shortcut ngay bằng `scli <key>`.
 - **Hai tầng từ điển:** `public.toml` dùng chung và `.scli/private.toml` riêng cho từng project (Private tự động override Public).
-- **Bảo toàn cấu hình:** ghi TOML nguyên tử (atomic write), giữ nguyên comment và ví dụ mẫu khi thêm/sửa/xóa shortcut.
-- **Placeholder có kiểu:** `{name}`, `{name=default}`, ép kiểu `NUM(...)` / `STR(...)`, giữ nguyên `${SHELL_VAR}`, hỗ trợ `--skip`.
+- **Bảo toàn cấu hình & quyền truy cập:** ghi TOML nguyên tử (atomic write), giữ nguyên comment và ví dụ mẫu khi thêm/sửa/xóa shortcut; `.scli/` dùng quyền `0700` và `private.toml`/`log.txt` dùng `0600` trên Unix.
+- **Placeholder an toàn theo từng shell:** dữ liệu `{name}` / `{name=default}` tự động quote/escape riêng cho POSIX (`bash`/`zsh`/`sh`), `fish`, PowerShell (`pwsh`) và CMD; tách bạch `{!name}` / `{raw:name}` cho raw command; `{*name}` / `{secret:name}` và `SECRET(...)` tự ẩn `***` trong log.
 - **Nhận dạng shell chuẩn xác:** dò ngược tiến trình cha thật (`powershell.exe`, `pwsh.exe`, `cmd.exe`, Git `bash.exe`, `zsh`, `fish`, `nu`) thay vì đoán qua biến môi trường.
 - **Cài đặt sạch trên Windows:** bộ cài MSI (WiX, per-user, không cần Admin/UAC) và lệnh `scli install` ghi trực tiếp `HKCU\Environment\Path` (giữ `REG_EXPAND_SZ`, xác minh lại và phát `WM_SETTINGCHANGE`).
-- **Chuẩn CLI hiện đại:** màu ANSI tự tắt theo TTY/`NO_COLOR`, help riêng cho từng lệnh và shortcut, gợi ý khi gõ sai (Levenshtein), `--json` cho `list`/`which`/`log`/`doctor`, Tab completion động cho 4 shell.
-- **Cập nhật an toàn:** `scli update` so sánh SemVer (chống hạ cấp) và xác thực SHA256 qua `checksums.txt`.
+- **Chuẩn CLI hiện đại:** màu ANSI tự tắt theo TTY/`NO_COLOR`, help riêng cho từng lệnh và shortcut, gợi ý khi gõ sai (Levenshtein), `--json` cho `list`/`which`/`log`/`doctor`, Tab completion động cho 4 shell, tắt log theo từng shortcut (`--no-log` / `[_no_log]`), xoay vòng log tự động.
+- **Cập nhật & gỡ sạch an toàn:** `scli update` tuân thủ SemVer 2.0.0 và xác thực SHA256 qua `checksums.txt`; `scli uninstall -a` xóa toàn bộ cả public lẫn private `.scli/`.
 
 > SCLI không tự cài đặt các công cụ được gọi bên trong shortcut (ví dụ: Git, Go, Flutter, Docker).
 
@@ -89,6 +89,20 @@ scli gp --skip
 
 ---
 
+### Học nhanh trong sandbox (`scli tutorial`)
+
+Muốn thử toàn bộ lệnh SCLI mà không ảnh hưởng cấu hình thật? Chạy chế độ tutorial trong một thư mục tạm hoàn toàn cô lập:
+
+```sh
+scli tutorial            # Toàn bộ từ cơ bản đến nâng cao (tương đương --all / -a)
+scli tutorial --basic    # Chỉ phần cơ bản
+scli tutorial --advance  # Chỉ phần nâng cao (private, quoting, bảo mật log, JSON, completion)
+scli tutorial -a --auto  # Tự chạy toàn bộ không dừng hỏi từng bước
+scli tutorial --exit     # Thoát và dọn sạch môi trường ảo (dùng được trong lúc thực hành hoặc ngoài terminal)
+```
+
+---
+
 ## Cú pháp & phạm vi
 
 ```text
@@ -112,19 +126,20 @@ Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi m�
 | `scli version`               | Hiển thị phiên bản (`-V`, `--version`)                           |
 | `scli help [lệnh]`           | Hướng dẫn tổng quan hoặc chi tiết từng lệnh (`-h`, `--help`)     |
 | `scli init`                  | Tạo `.scli/private.toml` trong project hiện tại                  |
-| `scli add k=v`               | Thêm shortcut mới (báo lỗi nếu key đã tồn tại)                   |
-| `scli set [-y] k=v`          | Thêm hoặc ghi đè shortcut (`-y`/`--yes` để bỏ qua xác nhận)      |
-| `scli edit <key>`            | Sửa lệnh của shortcut theo chế độ tương tác                      |
-| `scli rn old = new`          | Đổi tên shortcut                                                 |
-| `scli rm <key>`              | Xóa shortcut                                                     |
-| `scli list [-v|-e] [--json]` | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở file dict           |
-| `scli which [--json] <key>`  | Xem scope, file nguồn, lệnh gốc, placeholder và override         |
-| `scli log`                   | Xem log (`-n/--lines N`, `-c`, `-e [-o FILE\|PATH=FILE]`, `--json`) |
-| `scli doctor [--json]`       | Kiểm tra PATH, symlink hỏng, shell, editor, TOML và log          |
-| `scli completion <shell>`    | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`)   |
-| `scli install`               | Thêm thư mục SCLI vào User `PATH` trên Windows                   |
-| `scli update [--check]`      | Kiểm tra hoặc cập nhật từ GitHub Releases (xác thực SHA256)      |
-| `scli uninstall [-y]`        | Gỡ binary, `public.toml`, `log.txt` (và xóa khỏi User `PATH`)    |
+| `scli add [--no-log] k=v`             | Thêm shortcut mới (báo lỗi nếu key đã tồn tại; `--no-log` để tắt log) |
+| `scli set [-y] [--no-log\|--log] k=v` | Thêm hoặc ghi đè shortcut (`-y`/`--yes` bỏ xác nhận; bật/tắt log)     |
+| `scli edit [--no-log\|--log] <key>`   | Sửa lệnh tương tác hoặc bật/tắt logging cho shortcut                   |
+| `scli rename old = new`               | Đổi tên shortcut                                                       |
+| `scli remove <key>`                   | Xóa shortcut                                                           |
+| `scli list [-v|-e] [--json]`          | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở file dict                 |
+| `scli which [--json] <key>`           | Xem scope, file nguồn, lệnh gốc, logging, placeholder và override      |
+| `scli log`                            | Xem log (`-n/--lines N`, `-c`, `-e [-o FILE\|PATH=FILE]`, `--json`)    |
+| `scli doctor [--json]`                | Kiểm tra PATH, symlink hỏng, quyền `.scli`, shell, editor, TOML và log |
+| `scli completion <shell>`             | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`)         |
+| `scli tutorial [flag]`                | Thực hành toàn bộ lệnh trong môi trường ảo (`--basic`, `--advance`, `--all`/`-a`, `--exit`) |
+| `scli install`                        | Thêm thư mục SCLI vào User `PATH` trên Windows                         |
+| `scli update [--check]`               | Kiểm tra hoặc cập nhật từ GitHub Releases (xác thực SHA256)            |
+| `scli uninstall [-y] [-a]`            | Gỡ binary, `public.toml`, `log.txt` (`-a`/`--all` xóa cả private `.scli`) |
 
 > Bạn cũng có thể chạy `scli <key> --help` để xem lệnh gốc và danh sách placeholder của một shortcut cụ thể.
 
@@ -145,25 +160,43 @@ Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi m�
   scli -g deploy  # ép chạy bản public
   ```
 
+> **Lưu ý bảo mật về `private.toml`:**
+> - Tên **Private** có nghĩa là **shortcut theo phạm vi project**, **không** phải kho mã hóa bí mật. Trên Unix, `.scli/` được tạo với quyền `0700` và `private.toml` / `log.txt` với quyền `0600`.
+> - **Không lưu mật khẩu, token hoặc API key** trực tiếp trong `public.toml` hay `private.toml`. Hãy tách dữ liệu cấu hình và bí mật: truyền qua biến môi trường (như `${API_TOKEN}`), dùng placeholder nhạy cảm (`{*token}` / `SECRET(...)`) lúc chạy, và giữ `.scli/` trong `.gitignore` nếu không muốn chia sẻ cấu hình cục bộ qua Git.
+
 ---
 
 ## Placeholder & chạy thử
 
-| Cú pháp        | Hành vi                                             |
-| -------------- | --------------------------------------------------- |
-| `{name}`       | Bắt buộc nhập (hoặc truyền `name=...`)              |
-| `{name=value}` | Dùng `value` khi bỏ trống hoặc khi truyền `--skip`  |
-| `${ENV_VAR}`   | Được giữ nguyên cho shell xử lý                     |
-| `NUM(1180)`    | Ép kiểu số (hỗ trợ dấu phẩy `12,9` → `12.9`; từ chối `NaN`/`Inf`/`_`) |
-| `STR(text)`    | Giữ nguyên chuỗi bên trong                          |
+Trước đây (trước `0.1.4`), placeholder `{name}` hoạt động theo kiểu **raw shell interpolation** (chèn trực tiếp nguyên bản vào câu lệnh shell). Từ `0.1.4`, SCLI phân biệt rõ **placeholder dữ liệu** (mặc định, tự động quote/escape theo cú pháp riêng của từng shell) và **placeholder raw command**:
+
+| Cú pháp                          | Loại & hành vi                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| `{name}` / `{name=value}`        | **Dữ liệu (mặc định):** tự động quote/escape riêng cho POSIX (`bash`/`zsh`/`sh`), `fish`, PowerShell hoặc CMD |
+| `{!name}` / `{raw:name}`         | **Raw command:** chèn nguyên bản vào shell (chỉ dùng cho cờ lệnh hoặc đoạn command chủ đích) |
+| `{*name}` / `{secret:name}`      | **Nhạy cảm:** quote theo shell như `{name}`, đồng thời tự động ẩn thành `***` trong `log.txt` |
+| `{!*name}` / `{*!name}`          | **Raw + Nhạy cảm:** chèn nguyên bản khi chạy và ẩn thành `***` trong `log.txt` |
+| `${ENV_VAR}`                     | Biến môi trường của shell, được giữ nguyên để shell tự mở rộng                 |
+| `NUM(1180)`                      | Ép kiểu số (hỗ trợ dấu phẩy `12,9` → `12.9`; từ chối `NaN`/`Inf`/`_`)          |
+| `STR(text)`                      | Giữ nguyên chuỗi bên trong                                                     |
+| `SECRET(value)`                  | Giữ nguyên chuỗi bên trong và ép ẩn thành `***` trong `log.txt` cho lần chạy này |
 
 Flag khi chạy shortcut:
 
 | Flag           | Hành vi                                                 |
 | -------------- | ------------------------------------------------------- |
 | `-s`, `--show` | Chỉ in lệnh gốc, không chạy và không ghi log            |
-| `-t`, `--test` | Thay placeholder và in lệnh hoàn chỉnh, không chạy      |
+| `-t`, `--test` | Thay placeholder (theo shell hiện tại) và in lệnh hoàn chỉnh, không chạy |
 | `--skip`       | Không hỏi tương tác, dùng giá trị mặc định              |
+| `--no-log`     | Chạy shortcut nhưng không ghi lịch sử vào `log.txt`     |
+
+Để tắt logging vĩnh viễn cho một shortcut cụ thể, dùng `--no-log` khi `add`/`set`/`edit` (lưu trong mục `[_no_log]` của TOML):
+
+```sh
+scli add --no-log login='curl -H "Authorization: Bearer {*token}" https://api.example.com'
+scli edit --no-log deploy    # tắt logging cho shortcut hiện có
+scli edit --log deploy       # bật lại logging
+```
 
 ---
 
@@ -182,6 +215,8 @@ $env:SCLI_EDITOR = "code --wait"     # fallback về EDITOR, notepad (Windows), 
 | `SCLI_EDITOR`         | Ghi đè editor cho `scli list -e`             |
 | `EDITOR`              | Fallback khi chưa đặt `SCLI_EDITOR`          |
 | `NO_COLOR`            | Tắt màu ANSI (hoặc `SCLI_NO_COLOR`)          |
+| `SCLI_LOG_MAX_BYTES`  | Dung lượng tối đa file log trước khi xoay vòng (mặc định `1048576` = 1 MiB) |
+| `SCLI_LOG_MAX_BACKUPS`| Số bản log sao lưu tối đa khi xoay vòng (mặc định `3`) |
 | `GITHUB_TOKEN`        | Tránh giới hạn tốc độ API khi `scli update`  |
 | `SCLI_REPOSITORY_URL` | Ghi đè GitHub repository cho `scli update`   |
 | `SCLI_REPOSITORY`     | Fallback dạng `owner/repo`                   |
@@ -192,8 +227,10 @@ $env:SCLI_EDITOR = "code --wait"     # fallback về EDITOR, notepad (Windows), 
 ## Logging & Exit code
 
 - Public log: `log.txt` cạnh `public.toml`.
-- Private log: `.scli/log.txt` (xem bằng `scli -p log`).
-- Lệnh đa dòng được escape tự động để không phá vỡ cấu trúc dòng của log.
+- Private log: `.scli/log.txt` (xem bằng `scli -p log`), quyền file `0600` trên Unix.
+- Tham số đánh dấu nhạy cảm (`{*name}`, `{secret:name}`, `SECRET(...)`) được thay bằng `***` khi ghi log; shortcut có `--no-log` / `[_no_log]` hoặc chạy kèm `--no-log` sẽ không ghi log.
+- Lệnh đa dòng và ký tự điều khiển ANSI được escape tự động để giữ toàn vẹn từng dòng log.
+- Tự động xoay vòng khi vượt quá `1 MiB` (giữ `log.txt.1`..`log.txt.3`; tùy chỉnh qua `SCLI_LOG_MAX_BYTES` và `SCLI_LOG_MAX_BACKUPS`). `scli log -c` xóa cả file log lẫn các bản xoay vòng.
 - `-s`, `--show`, `-t`, `--test`, `list`, `which`, `doctor`, `completion` và `help` không ghi log.
 - Exit code `2` dành cho lỗi của SCLI; khi chạy shortcut, exit code của shell được giữ nguyên.
 
@@ -264,9 +301,9 @@ wix eula accept wix7
 Chỉ cần sửa file **`Version`** và push lên nhánh `main`:
 
 ```sh
-echo 0.1.4 > Version
+echo 0.1.5 > Version
 git add Version
-git commit -m "chore: release 0.1.4"
+git commit -m "chore: release 0.1.5"
 git push origin main
 ```
 
@@ -294,10 +331,12 @@ Thao tác WinGet thủ công (khi cần):
 - **Cài qua MSI:** gỡ trong *Settings → Apps → Installed apps → SCLI* (giữ nguyên `public.toml` người dùng).
 - **Cài portable / ZIP:**
   ```sh
-  scli uninstall      # hỏi xác nhận (y/N)
-  scli uninstall -y   # bỏ qua xác nhận
+  scli uninstall          # hỏi xác nhận, chỉ gỡ public (binary, public.toml, log.txt)
+  scli uninstall -y       # bỏ qua xác nhận
+  scli uninstall -a       # gỡ toàn bộ cả public lẫn thư mục .scli/ private
+  scli uninstall -y -a    # gỡ toàn bộ không cần hỏi xác nhận
   ```
-  Thao tác gỡ không tự xóa các file `.scli/private.toml` trong từng project.
+  Nếu không truyền `-a`/`--all`, thao tác gỡ giữ nguyên các file `.scli/private.toml` trong project.
 
 ---
 
@@ -306,8 +345,8 @@ Thao tác WinGet thủ công (khi cần):
 ```text
 scli/
 ├── main.go              # Entrypoint, điều phối lệnh, help và //go:embed Version
-├── dict.go              # Đọc/ghi TOML nguyên tử, bảo toàn comment, validate key
-├── commands.go          # add, set, edit, rn, rm, list, which, log, JSON output
+├── dict.go              # Đọc/ghi TOML nguyên tử, bảo toàn comment, [_no_log], validate key
+├── commands.go          # add, set, edit, rename, remove, list, which, log (+ rotation), JSON output
 ├── runner.go            # Tra cứu, placeholder, normalizeInput, phát hiện shell/editor
 ├── shell_windows.go     # Dò tiến trình cha Win32 & ưu tiên Git Bash thật
 ├── shell_other.go       # Dò tiến trình cha trên Linux (/proc) & fallback Unix
@@ -316,6 +355,7 @@ scli/
 ├── path_other.go        # Stub PATH cho nền tảng non-Windows
 ├── doctor.go            # Chẩn đoán PATH, symlink hỏng, shell, editor, dict, log
 ├── completion.go        # Tab completion (bash/zsh/fish/powershell) & __complete
+├── tutorial.go          # Hướng dẫn thực hành trong môi trường tạm (--basic/--advance/--all)
 ├── style.go             # Màu ANSI theo TTY/NO_COLOR, căn cột động, Levenshtein
 ├── main_test.go         # Test suite gốc
 ├── improvements_test.go # Test suite mở rộng

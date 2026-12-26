@@ -1,15 +1,15 @@
-# Public shortcuts — dùng chung cho mọi project.
+# Public shortcuts
 # Thêm nhanh:   scli add key='command'
 # Ghi đè:       scli set key='command'
 # Xem tất cả:   scli list -v
 # Sửa file:     scli list -e
 
-# --- Shortcut mặc định (chạy được ngay) ---
+# --- Shortcuts ---
 hello = 'echo Xin chao, day la scli!'
 check = 'go test ./...'
 
-# --- Ví dụ mẫu (bỏ dấu # để dùng) ---
-# fb = 'flutter build apk --release && flutter build windows --release'
+# --- Examples ---
+# fb = 'flutter build apk --release && flutter build windows --release && flutter build web --release'
 # gc = 'git add -A && git commit -m "{msg}"'          # {msg}: commit message (bắt buộc)
 # gp = 'git push origin {branch=main}'                # {branch}: branch (mặc định: main)
 # port = '--ip {p=1180}'                              # {p}: IP (mặc định: 1180)

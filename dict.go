@@ -15,6 +15,15 @@ import (
 
 var keyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
+type dictData struct {
+	items map[string]string
+	noLog map[string]bool
+}
+
+func isPrivateDictPath(path string) bool {
+	return filepath.Base(filepath.Dir(filepath.Clean(path))) == ".scli"
+}
+
 func (a *app) publicPath() string {
 	base := filepath.Dir(a.exe)
 	if base == "." || base == "" {
@@ -73,12 +82,14 @@ func (a *app) initPrivate(args []string) int {
 		fmt.Fprintf(a.err, "Không kiểm tra được .scli/: %v\n", err)
 		return 2
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fmt.Fprintf(a.err, "Không tạo được .scli/: %v\n", err)
 		return 2
 	}
 	path := filepath.Join(dir, "private.toml")
-	if err := os.WriteFile(path, []byte("# Private shortcuts for this project.\n"), 0o644); err != nil {
+	initial := "# Private shortcuts for this project (project-scoped, not encrypted).\n" +
+		"# Do not store passwords, tokens, or API keys directly; use ${ENV_VAR} or {*secret}.\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
 		fmt.Fprintf(a.err, "Không tạo được private.toml: %v\n", err)
 		return 2
 	}
@@ -87,59 +98,141 @@ func (a *app) initPrivate(args []string) int {
 }
 
 func (a *app) loadDict(path string) (map[string]string, error) {
+	state, err := a.loadDictState(path)
+	if err != nil {
+		return nil, err
+	}
+	return state.items, nil
+}
+
+func (a *app) loadDictState(path string) (dictData, error) {
+	state := dictData{
+		items: map[string]string{},
+		noLog: map[string]bool{},
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return map[string]string{}, nil
+			return state, nil
 		}
-		return nil, err
+		return dictData{}, err
 	}
 	content := strings.TrimPrefix(string(data), "\uFEFF")
-	items := map[string]string{}
-	if _, err := toml.Decode(content, &items); err != nil {
-		return nil, fmt.Errorf("cú pháp TOML không hợp lệ: %w", err)
+	raw := map[string]any{}
+	if _, err := toml.Decode(content, &raw); err != nil {
+		return dictData{}, fmt.Errorf("cú pháp TOML không hợp lệ: %w", err)
 	}
-	for key, value := range items {
+	for key, val := range raw {
+		if key == "_no_log" {
+			tbl, ok := val.(map[string]any)
+			if !ok {
+				return dictData{}, errors.New("mục [_no_log] phải là bảng TOML (key = true/false)")
+			}
+			for sk, sv := range tbl {
+				b, ok := sv.(bool)
+				if !ok {
+					return dictData{}, fmt.Errorf("[_no_log].%s phải là true hoặc false", sk)
+				}
+				if b {
+					state.noLog[sk] = true
+				}
+			}
+			continue
+		}
+		strVal, ok := val.(string)
+		if !ok {
+			return dictData{}, fmt.Errorf("key %q phải có giá trị chuỗi lệnh", key)
+		}
 		if strings.TrimSpace(key) == "" {
-			return nil, errors.New("key rỗng; hãy đặt tên shortcut")
+			return dictData{}, errors.New("key rỗng; hãy đặt tên shortcut")
 		}
-		if strings.TrimSpace(value) == "" {
-			return nil, fmt.Errorf("giá trị của key %q đang rỗng", key)
+		if strings.TrimSpace(strVal) == "" {
+			return dictData{}, fmt.Errorf("giá trị của key %q đang rỗng", key)
 		}
-		if err := validatePlaceholders(value); err != nil {
+		if err := validatePlaceholders(strVal); err != nil {
 			line := findKeyLine(content, key)
-			return nil, fmt.Errorf("dòng %d, key %q: %w", line, key, err)
+			return dictData{}, fmt.Errorf("dòng %d, key %q: %w", line, key, err)
 		}
+		state.items[key] = strVal
 	}
-	return items, nil
+	return state, nil
 }
 
 func (a *app) saveDict(path string, items map[string]string) error {
+	noLog := map[string]bool{}
+	if prev, err := a.loadDictState(path); err == nil {
+		for k, v := range prev.noLog {
+			if v {
+				if _, exists := items[k]; exists {
+					noLog[k] = true
+				}
+			}
+		}
+	}
+	return a.saveDictState(path, dictData{items: items, noLog: noLog})
+}
+
+func (a *app) saveDictState(path string, state dictData) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	isPrivate := isPrivateDictPath(path)
+	dirMode := os.FileMode(0o755)
+	mode := os.FileMode(0o644)
+	if isPrivate {
+		dirMode = 0o700
+		mode = 0o600
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}
+	if isPrivate {
+		_ = os.Chmod(dir, 0o700)
+	}
 	var existing []byte
-	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
+		if !isPrivate {
+			mode = info.Mode().Perm()
+		}
 		if data, readErr := os.ReadFile(path); readErr == nil {
 			existing = data
 		}
 	}
 
-	encoded, err := encodeDictPreservingComments(existing, items)
+	// Keep _no_log only for shortcuts present in items.
+	cleanNoLog := map[string]bool{}
+	for k, v := range state.noLog {
+		if v {
+			if _, exists := state.items[k]; exists {
+				cleanNoLog[k] = true
+			}
+		}
+	}
+	cleanState := dictData{items: state.items, noLog: cleanNoLog}
+
+	encoded, err := encodeDictPreservingComments(existing, cleanState)
 	if err != nil {
 		return err
 	}
 	return atomicWriteFile(path, encoded, mode)
 }
 
-func encodeDictFull(items map[string]string) ([]byte, error) {
+func encodeDictFull(state dictData) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := toml.NewEncoder(&buf)
-	if err := enc.Encode(items); err != nil {
+	if err := enc.Encode(state.items); err != nil {
 		return nil, err
+	}
+	if len(state.noLog) > 0 {
+		if buf.Len() > 0 {
+			buf.WriteByte('\n')
+		}
+		buf.WriteString("[_no_log]\n")
+		for _, k := range sortedBoolKeys(state.noLog) {
+			var lineBuf bytes.Buffer
+			if err := toml.NewEncoder(&lineBuf).Encode(map[string]bool{k: true}); err != nil {
+				return nil, err
+			}
+			buf.Write(lineBuf.Bytes())
+		}
 	}
 	return buf.Bytes(), nil
 }
@@ -221,9 +314,71 @@ func splitInlineComment(valuePart string) (val string, comment string) {
 	return valuePart, ""
 }
 
-func encodeDictPreservingComments(existing []byte, items map[string]string) ([]byte, error) {
+func stripNoLogTableLines(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	inNoLog := false
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "[") {
+			codePart, _ := splitInlineComment(trim)
+			codePart = strings.TrimSpace(codePart)
+			if strings.HasPrefix(codePart, "[") && strings.HasSuffix(codePart, "]") {
+				header := strings.TrimSpace(codePart[1 : len(codePart)-1])
+				if header == "_no_log" {
+					inNoLog = true
+					continue
+				}
+				inNoLog = false
+			}
+		}
+		if inNoLog {
+			continue
+		}
+		out = append(out, line)
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+func decodeRoundTripVerify(raw string, expected dictData) bool {
+	decoded := map[string]any{}
+	if _, err := toml.Decode(strings.TrimPrefix(raw, "\uFEFF"), &decoded); err != nil {
+		return false
+	}
+	gotItems := map[string]string{}
+	gotNoLog := map[string]bool{}
+	for k, v := range decoded {
+		if k == "_no_log" {
+			tbl, ok := v.(map[string]any)
+			if !ok {
+				return false
+			}
+			for sk, sv := range tbl {
+				b, ok := sv.(bool)
+				if !ok {
+					return false
+				}
+				if b {
+					gotNoLog[sk] = true
+				}
+			}
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			return false
+		}
+		gotItems[k] = s
+	}
+	return reflect.DeepEqual(gotItems, expected.items) && reflect.DeepEqual(gotNoLog, expected.noLog)
+}
+
+func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, error) {
+	items := state.items
 	if len(existing) == 0 {
-		return encodeDictFull(items)
+		return encodeDictFull(state)
 	}
 
 	raw := string(existing)
@@ -235,30 +390,40 @@ func encodeDictPreservingComments(existing []byte, items map[string]string) ([]b
 	}
 	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
 
-	// Fall back to full encode for multi-line strings or TOML tables.
+	// Fall back to full encode for multi-line strings or TOML tables (other than [_no_log]).
 	if strings.Contains(normalized, `"""`) || strings.Contains(normalized, `'''`) {
-		return encodeDictFull(items)
+		return encodeDictFull(state)
 	}
 
 	lines := strings.Split(normalized, "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
+	lines = stripNoLogTableLines(lines)
 
+	oldRaw := map[string]any{}
+	if _, err := toml.Decode(normalized, &oldRaw); err != nil {
+		return encodeDictFull(state)
+	}
 	oldItems := map[string]string{}
-	if _, err := toml.Decode(normalized, &oldItems); err != nil {
-		return encodeDictFull(items)
+	for k, v := range oldRaw {
+		if k == "_no_log" {
+			continue
+		}
+		if s, ok := v.(string); ok {
+			oldItems[k] = s
+		}
 	}
 
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "[") {
-			return encodeDictFull(items)
+			return encodeDictFull(state)
 		}
 	}
 
 	seen := map[string]bool{}
-	out := make([]string, 0, len(lines)+len(items))
+	out := make([]string, 0, len(lines)+len(items)+len(state.noLog)+2)
 	lastEntryIdx := -1
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
@@ -279,7 +444,7 @@ func encodeDictPreservingComments(existing []byte, items map[string]string) ([]b
 		}
 		encodedLine, okEnc := encodeSingleEntry(key, newVal)
 		if !okEnc {
-			return encodeDictFull(items)
+			return encodeDictFull(state)
 		}
 		_, inlineComment := splitInlineComment(valPart)
 		if inlineComment != "" {
@@ -296,7 +461,7 @@ func encodeDictPreservingComments(existing []byte, items map[string]string) ([]b
 		}
 		encodedLine, okEnc := encodeSingleEntry(key, items[key])
 		if !okEnc {
-			return encodeDictFull(items)
+			return encodeDictFull(state)
 		}
 		added = append(added, encodedLine)
 	}
@@ -314,15 +479,28 @@ func encodeDictPreservingComments(existing []byte, items map[string]string) ([]b
 		}
 	}
 
+	if len(state.noLog) > 0 {
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, "[_no_log]")
+		for _, k := range sortedBoolKeys(state.noLog) {
+			var lineBuf bytes.Buffer
+			if err := toml.NewEncoder(&lineBuf).Encode(map[string]bool{k: true}); err != nil {
+				return encodeDictFull(state)
+			}
+			out = append(out, strings.TrimRight(lineBuf.String(), "\r\n"))
+		}
+	}
+
 	result := strings.Join(out, eol) + eol
 	if hasBOM {
 		result = "\uFEFF" + result
 	}
 
 	// Verify round-trip accuracy before committing.
-	verify := map[string]string{}
-	if _, err := toml.Decode(strings.TrimPrefix(result, "\uFEFF"), &verify); err != nil || !reflect.DeepEqual(verify, items) {
-		return encodeDictFull(items)
+	if !decodeRoundTripVerify(result, state) {
+		return encodeDictFull(state)
 	}
 	return []byte(result), nil
 }
@@ -399,8 +577,8 @@ var systemCommands = map[string]bool{
 	"sudo": true, "make": true, "cmake": true, "code": true,
 	"scli":    true,
 	"version": true, "update": true, "uninstall": true, "install": true, "init": true, "add": true,
-	"edit": true, "rn": true, "rm": true,
-	"list": true, "log": true, "doctor": true, "completion": true,
+	"edit": true, "remove": true, "rm": true,
+	"list": true, "log": true, "doctor": true, "completion": true, "tutorial": true,
 }
 
 func isSystemCommand(key string) bool {

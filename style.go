@@ -180,3 +180,14 @@ func sortedKeys(items map[string]string) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+func sortedBoolKeys(items map[string]bool) []string {
+	keys := make([]string, 0, len(items))
+	for key, v := range items {
+		if v {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}

@@ -3,7 +3,9 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -137,4 +139,29 @@ func gitBashFallback() string {
 		}
 	}
 	return ""
+}
+
+func buildShellExecCommand(shell string, args []string, command string) (*exec.Cmd, error) {
+	if detectShellFamily(shell) == shellCMD {
+		if strings.ContainsAny(command, "\r\n\x00") {
+			return nil, errors.New("lệnh CMD không hỗ trợ ký tự xuống dòng hoặc NUL")
+		}
+		cmd := exec.Command(shell)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			CmdLine: syscall.EscapeArg(shell) + " " + strings.Join(args, " ") + ` "` + command + `"`,
+		}
+		return cmd, nil
+	}
+	return exec.Command(shell, append(args, command)...), nil
+}
+
+func startWindowsHiddenBatch(batPath string) error {
+	if err := validateBatchPath(batPath); err != nil {
+		return err
+	}
+	cmd := exec.Command("cmd.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine: `cmd.exe /d /c start "" /b "` + batPath + `"`,
+	}
+	return cmd.Start()
 }

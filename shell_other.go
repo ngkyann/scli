@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -58,4 +59,12 @@ func detectParentShell() (string, []string, bool) {
 
 func gitBashFallback() string {
 	return ""
+}
+
+func buildShellExecCommand(shell string, args []string, command string) (*exec.Cmd, error) {
+	return exec.Command(shell, append(args, command)...), nil
+}
+
+func startWindowsHiddenBatch(batPath string) error {
+	return exec.Command("cmd.exe", "/d", "/c", "start", "", "/b", batPath).Start()
 }

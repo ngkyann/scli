@@ -134,6 +134,18 @@ func (a *app) doctor(args []string) int {
 		} else {
 			add("Private dict", "ok", detail)
 		}
+		if runtime.GOOS != "windows" {
+			var permWarnings []string
+			if dirInfo, err := os.Stat(filepath.Dir(privPath)); err == nil && dirInfo.Mode().Perm()&0o077 != 0 {
+				permWarnings = append(permWarnings, fmt.Sprintf(".scli có quyền %04o (khuyến nghị 0700)", dirInfo.Mode().Perm()))
+			}
+			if fileInfo, err := os.Stat(privPath); err == nil && fileInfo.Mode().Perm()&0o077 != 0 {
+				permWarnings = append(permWarnings, fmt.Sprintf("private.toml có quyền %04o (khuyến nghị 0600)", fileInfo.Mode().Perm()))
+			}
+			if len(permWarnings) > 0 {
+				add("Private perms", "warn", strings.Join(permWarnings, "; "))
+			}
+		}
 	}
 
 	// 7. Log files.
@@ -237,12 +249,20 @@ func invalidDictKeys(items map[string]string) []string {
 }
 
 func describeFileSize(path string) string {
+	backups := len(logBackupPaths(path))
+	backupNote := ""
+	if backups > 0 {
+		backupNote = fmt.Sprintf(", %d bản xoay vòng", backups)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if backups > 0 {
+				return fmt.Sprintf("%s (chưa có%s)", path, backupNote)
+			}
 			return path + " (chưa có)"
 		}
 		return fmt.Sprintf("%s (lỗi: %v)", path, err)
 	}
-	return fmt.Sprintf("%s (%d bytes)", path, info.Size())
+	return fmt.Sprintf("%s (%d bytes%s)", path, info.Size(), backupNote)
 }
