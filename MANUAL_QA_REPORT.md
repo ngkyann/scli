@@ -1,0 +1,127 @@
+# Báo cáo QA & Hiệu năng cuối cùng — SCLI `0.1.5`
+
+- **Ngày thực hiện:** 2026-12-26
+- **Binary kiểm thử:** [scli.exe](file:///d:/SHARED/Github/scli/scli.exe) (`scli 0.1.5`, windows/amd64, **7.904.768 bytes ≈ 7,54 MiB**, build `-trimpath -ldflags "-s -w"`)
+- **Trạng thái mã nguồn:**
+  - Đã **gỡ bỏ** tính năng Shortcut ID (`[_id]`/`id:N`) để tránh conflict giữa `public` và `private`.
+  - Đã **fix toàn bộ deep bug** đợt 1 & đợt 2 (Windows `update`/`uninstall` batch, `SECRET(...)` default trên placeholder thường, cân bằng ngoặc `NUM`/`STR`/`SECRET`, khôi phục echo TTY khi Ctrl+C/SIGTERM, `withLogLock` jitter backoff 60 lượt, `log PATH=file -e`, `repositoryOwnerName`, escaped double-quoted TOML key, `formatNoLogTOMLLine`, fast path `parsePlaceholders`, `SCLI_SHELL=bash` tránh WSL stub).
+- **Cách ly:** Copy binary sang sandbox tạm (`%TEMP%\scli-qa-final-*`) với `USERPROFILE`/`HOME` giả; không chạm tới `public.toml`, `log.txt`, `.scli/` hay User `PATH` thật; đã tự xóa sạch (`Sandbox cleaned: True`).
+
+---
+
+## 1. Tổng quan kết quả QA
+
+- **Unit tests (`gofmt`, `go vet ./...`, `go test -count=1 ./...`):** **PASS 100%** (4,396 s), gồm `TestDeepBugFixesRound2` và cross-build `linux/amd64` + `darwin/arm64` thành công.
+- **QA End-to-End trên binary thật:** **81 / 81 PASS (100%)**
+
+| Nhóm kiểm thử | Kết quả | Nội dung chính |
+| --- | :---: | --- |
+| `Core` | 4 / 4 | `version` (`0.1.5`), chặn `-g -p`, chặn cờ scope rỗng, bỏ legacy `rn`/`rm` |
+| `Help` | 19 / 19 | Đầy đủ `<cmd> --help` & `help <cmd>` cho 16 lệnh (gồm `version --help`, `-V --help`), `completion` có `pwsh`, root help có `--log` |
+| `Schema` | 3 / 3 | Không còn `[_id]`, `list --json` không có trường `id`, `id:1` không còn được xử lý như ID |
+| `DeepFix` | 9 / 9 | `-t --skip`, chặn `-s --skip`/`-t -t`, che secret ở `set`/`edit` & `SECRET(...)` default trên placeholder thường, giữ nguyên `STR(a) + STR(b)` & `SECRET(p1) + SECRET(p2)`, `SECRET(nest(1)pass)` ẩn `***`, `SCLI_SHELL=bash` trỏ Git Bash (không dính WSL stub), `log PATH=file -e` |
+| `ShellDetect` | 3 / 3 | PowerShell (dù `PROMPT=$P$G` bị leak), CMD, Git Bash qua tiến trình cha |
+| `Dict` | 1 / 1 | Bảo toàn UTF-8 BOM + CRLF + comment + inline comment trên key ngoặc kép thoát ký tự `"a\"b"` |
+| `Scope` | 2 / 2 | Walk-up 3 cấp `p/a/b/c`, private override public, `-g` bỏ qua override |
+| `Validation` | 10 / 10 | Chặn key xấu, lệnh hệ thống (`git`, `scli`, `tutorial`), rỗng, thiếu `=`, placeholder/prefix lỗi, ngoặc chưa đóng |
+| `Extreme` | 4 / 4 | Key 129 ký tự + value 500, value 7.000 trên CMD/PS/Git Bash, value 8.500 trên PS (chạm giới hạn 8.191 OS trên CMD), placeholder 3.000 ký tự trên CMD & PS |
+| `Security` | 1 / 1 | **11 / 11 payload shell injection bị chặn** trên CMD, PowerShell (gồm `\u2019`) và Git Bash |
+| `Log` | 4 / 4 | Chặn trùng `-o`, đọc xuyên backup thiếu LF cuối không gộp dòng, xoay vòng giữ đúng `.1,.2,.3`, `log -c` xóa sạch backup |
+| `Completion` | 5 / 5 | `bash`, `zsh`, `fish`, `powershell`, `pwsh` |
+| `Tutorial` | 3 / 3 | `--basic --auto`, `--advance --auto`, `--exit` |
+| `Lifecycle` | 4 / 4 | `update --bad`, `update` chặn repo URL `?x=1`, `uninstall` hủy `n`, `install` thừa arg |
+| `Scale1000` | 1 / 1 | Nạp đủ 1.000 shortcut (`63.817 bytes`, không có `[_id]`) |
+| `Concurrency` | 7 / 7 | `4×`, `8×`, `16×`, **`24× CMD`**, `4× PS`, `4× Git Bash`, **`Mixed 12`** — 100% exit 0, 100% log đủ dòng, 0 dòng hỏng |
+
+---
+
+## 2. So sánh hiệu năng: `scli` vs thuần nhập shell
+
+> Mỗi phép đo chạy **10 lần** sau **2 lần warmup** trong cùng phiên để loại trừ sai lệch Windows Defender / cache CPU.
+
+| Kịch bản | Shell | Thuần nhập (Median) | `scli` (Median) | `Δ` (`scli − raw`) | Tỉ lệ (`scli / raw`) | Min – Max (`scli`) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Lệnh đơn `echo hello` | `cmd.exe` | **38,38 ms** | **76,20 ms** | +37,82 ms | 1,99× | 73,45 – 84,18 ms |
+| Lệnh đơn `echo hello` (`--no-log`) | `cmd.exe` | **38,38 ms** | **72,18 ms** | +33,80 ms | 1,88× | 69,02 – 77,86 ms |
+| Lệnh đơn `echo hello` | Git Bash | **69,56 ms** | **81,06 ms** | +11,50 ms | 1,17× | 71,96 – 88,11 ms |
+| Lệnh đơn `echo hello` | PS (`-NoProfile`) | **597,17 ms** | **585,05 ms** | −12,12 ms | 0,98× | 535,07 – 629,37 ms |
+| Lệnh đơn `echo hello` | PS (mặc định) | **591,13 ms** | **585,05 ms** | −6,08 ms | 0,99× | 535,07 – 629,37 ms |
+| Tham số dài 500 ký tự | `cmd.exe` | **37,58 ms** | **76,40 ms** | +38,82 ms | 2,03× | 70,12 – 80,62 ms |
+| Tham số dài 500 ký tự | Git Bash | **69,66 ms** | **85,10 ms** | +15,44 ms | 1,22× | 72,29 – 89,14 ms |
+| Tham số dài 500 ký tự | PS (`-Command`) | **594,07 ms** | **671,18 ms** | +77,11 ms | 1,13× | 633,10 – 786,51 ms |
+
+### Chi phí nội bộ thuần `scli` (không gọi shell con)
+
+| Lệnh | Min (ms) | Median (ms) | Max (ms) |
+| --- | ---: | ---: | ---: |
+| `scli version` | 38,57 | **41,95** | 51,18 |
+| `scli hello -s` | 38,61 | **41,01** | 43,56 |
+| `scli longmsg -t` (500 ký tự) | 45,09 | **47,89** | 53,32 |
+
+- **Overhead thực của `scli`:** chỉ **+11,5 đến +15,4 ms** trên Git Bash và **+37,8 đến +38,8 ms** trên CMD (phần ghi log + lock sau khi bỏ `os.Chmod` trên Windows chỉ còn **~4,0 ms**!).
+- Trên **PowerShell**, chi phí khởi động CLR (~590 ms) lấn át hoàn toàn overhead ~41 ms của `scli`.
+
+---
+
+## 3. Stress test 1.000 shortcut (`public.toml` = 63.817 bytes, không có `[_id]`)
+
+Nhỏ hơn **24%** so với bản thử nghiệm có `[_id]` (`84.002 bytes`) và nhanh hơn rõ rệt nhờ bỏ bảng ID + fast path `parsePlaceholders` + `formatNoLogTOMLLine`:
+
+| Thao tác trên 1.000 shortcut | Min (ms) | Median (ms) | Max (ms) |
+| --- | ---: | ---: | ---: |
+| `list` | 50,45 | **52,80** | 54,52 |
+| `list -v` (kèm che secret) | 48,79 | **50,68** | 56,85 |
+| `list --json` (fast path) | 50,42 | **63,08** | 79,37 |
+| `list deploy` (lọc từ khóa) | 43,61 | **49,83** | 51,63 |
+| `which cmd_0500` | 42,92 | **45,31** | 47,49 |
+| `doctor --json` | 68,28 | **80,90** | 84,32 |
+| `__complete cmd_09` | 43,87 | **45,76** | 46,21 |
+| `cmd_1000 -t --skip` | 40,87 | **43,62** | 45,07 |
+| `add` (atomic + giữ comment + verify) | 53,81 | **56,82** | 61,77 |
+| `set -y` | 54,12 | **54,84** | 66,66 |
+| `remove` | 53,32 | **55,03** | 61,86 |
+| Typo suggest (Levenshtein 1.000+ key) | 42,58 | **48,41** | 49,49 |
+
+> Trừ đi ~41–42 ms chi phí tạo tiến trình Windows, phần xử lý logic thực trên 1.000 shortcut chỉ mất **~2–21 ms** (ngay cả `add`/`set`/`remove` atomic + verify chỉ mất **~13–15 ms**).
+
+---
+
+## 4. Chạy đồng thời nhiều `scli` từ nhiều shell (trên file 1.001 shortcut)
+
+Sử dụng barrier thời gian chung để kích hoạt đồng thời các **tiến trình shell thật** cùng dò tiến trình cha, thực thi shortcut và tranh chấp ghi chung 1 file `log.txt` (kiểm thử cả `withLogLock` jitter backoff `60` lượt tới **24× CMD đồng thời**).
+
+| Đợt chạy | Số shell | OK / Log / Lỗi | Wall-clock (ms) | Min (ms) | Median (ms) | Max (ms) | Chênh lệch `Max/Min` |
+| --- | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| 4× CMD | 4 | **4/4 · 4/4 · 0** | **228,18** | 173,20 | 193,53 | 211,08 | **1,22×** |
+| 8× CMD | 8 | **8/8 · 8/8 · 0** | **395,59** | 281,85 | 368,60 | 391,41 | **1,39×** |
+| 16× CMD | 16 | **16/16 · 16/16 · 0** | **796,31** | 476,75 | 711,72 | 789,73 | **1,66×** |
+| **24× CMD (lock stress)** | 24 | **24/24 · 24/24 · 0** | **1.249,82** | 585,21 | 1.152,57 | 1.243,29 | **2,12×** |
+| 4× PowerShell | 4 | **4/4 · 4/4 · 0** | **1.855,55** | 1.758,16 | 1.797,48 | 1.838,21 | **1,05×** |
+| 4× Git Bash | 4 | **4/4 · 4/4 · 0** | **269,60** | 238,34 | 249,24 | 262,91 | **1,10×** |
+| **Mixed 12** (`4×CMD+4×PS+4×Bash`) | 12 | **12/12 · 12/12 · 0** | **2.096,33** | 501,47 | 941,56 | 2.063,81 | **4,12×** |
+
+### Chi tiết đợt **Mixed 12**
+
+| Hạng | Tiến trình | Shell | Thời gian chạy | Chênh lệch so với nhanh nhất |
+| :---: | :--- | :--- | ---: | ---: |
+| 1 | `cmd4` | CMD | **501,47 ms** | +0,00 ms |
+| 2 | `cmd1` | CMD | **734,95 ms** | +233,48 ms |
+| 3 | `bash4` | Git Bash | **832,16 ms** | +330,69 ms |
+| 4 | `bash1` | Git Bash | **885,84 ms** | +384,37 ms |
+| 5 | `bash2` | Git Bash | **904,03 ms** | +402,56 ms |
+| 6 | `cmd2` | CMD | **927,79 ms** | +426,32 ms |
+| 7 | `cmd3` | CMD | **955,34 ms** | +453,87 ms |
+| 8 | `bash3` | Git Bash | **960,60 ms** | +459,13 ms |
+| 9 | `ps2` | PowerShell | **2.037,64 ms** | +1.536,17 ms |
+| 10 | `ps4` | PowerShell | **2.054,55 ms** | +1.553,08 ms |
+| 11 | `ps1` | PowerShell | **2.062,83 ms** | +1.561,36 ms |
+| 12 | `ps3` | PowerShell | **2.063,81 ms** | +1.562,34 ms |
+
+---
+
+## 5. Giới hạn phạm vi (minh bạch)
+- Không chạy phá hủy `scli install` / `scli uninstall -y` trên `PATH` và binary thật của máy host.
+- Không kiểm tra ẩn echo & khôi phục echo khi nhấn Ctrl+C trên TTY tương tác thật (stdin bị redirect trong script).
+- Không chạy `scli update` tải release thật qua mạng (chỉ kiểm tra nhánh lỗi/validation repo offline).
+- Không có `pwsh`, `fish`, `zsh`, `nu` cài cục bộ trên máy Windows này (`fish`/`zsh`/`bash` được kiểm thử trong CI matrix; `nu` được kiểm thử bằng unit test).
+- Lưu ý: `dist/` cục bộ đang chứa artifact cũ từ trước (đã bị `.gitignore` bỏ qua); bản phát hành chuẩn được build tự động trên GitHub Actions khi push thay đổi `Version`.

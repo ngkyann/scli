@@ -71,12 +71,26 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 	cmd := words[0]
 	prefix := words[len(words)-1]
 	switch cmd {
-	case "remove", "rename", "which":
+	case "remove", "which":
+		if len(words) > 2 {
+			if cmd == "which" {
+				return filterPrefixUnique([]string{"--json", "-h", "--help"}, prefix)
+			}
+			return filterPrefixUnique([]string{"-h", "--help"}, prefix)
+		}
 		cands := a.collectShortcutKeys(sc)
 		if cmd == "which" {
 			cands = append(cands, "--json")
 		}
 		return filterPrefixUnique(cands, prefix)
+	case "rename":
+		if len(words) == 2 {
+			return filterPrefixUnique(a.collectShortcutKeys(sc), prefix)
+		}
+		if len(words) == 3 {
+			return filterPrefixUnique([]string{"="}, prefix)
+		}
+		return nil
 	case "edit":
 		cands := a.collectShortcutKeys(sc)
 		cands = append(cands, "--no-log", "--log", "-h", "--help")

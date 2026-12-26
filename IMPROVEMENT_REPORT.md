@@ -1,9 +1,19 @@
 # Báo cáo cải tiến SCLI theo chuẩn CLI hiện đại
 
-- **Dự án:** `scli` (`d:\Github\scli`)
-- **Phiên bản:** `0.1.4` (đã đồng bộ `appVersion` và toàn bộ file tài liệu/cấu hình với `Version`)
+- **Dự án:** `scli` (`d:\SHARED\Github\scli`)
+- **Phiên bản:** `0.1.5` (đã đồng bộ `appVersion` và toàn bộ file tài liệu/cấu hình với `Version`)
 - **Ngày cập nhật:** 2026-12-26
 - **Nguyên tắc:** Không thêm thư viện ngoài (chỉ dùng Go stdlib + `github.com/BurntSushi/toml v1.4.0`), tương thích Go 1.21+, giữ toàn bộ hành vi và bản sắc riêng của `scli`.
+
+---
+
+## 0.1. Bản cập nhật bảo mật sâu, CI Matrix, Nushell & Fuzzing `0.1.5` (2026-12-26)
+
+1. **Đồng bộ phiên bản `0.1.5`:** Cập nhật đồng nhất tham chiếu phiên bản trong [Version](file:///d:/SHARED/Github/scli/Version), [release.yml](file:///d:/SHARED/Github/scli/.github/workflows/release.yml), [build-msi.ps1](file:///d:/SHARED/Github/scli/installer/build-msi.ps1), [generate-manifest.ps1](file:///d:/SHARED/Github/scli/winget/generate-manifest.ps1), [docs/DEVELOPMENT.md](file:///d:/SHARED/Github/scli/docs/DEVELOPMENT.md) và `scli.exe`.
+2. **P0 — Che secret ở mọi đầu ra & nhập ẩn:** Hỗ trợ hidden input trên TTY ([secret_windows.go](file:///d:/SHARED/Github/scli/secret_windows.go), [secret_unix.go](file:///d:/SHARED/Github/scli/secret_unix.go)); che default/giá trị nhạy cảm ở `--help`, `-s`, `-t`, `which`, `list -v`/`--json`, prompt và lỗi; xử lý ngoặc lồng nhau trong `SECRET(...)` và che `SECRET(...)` tĩnh trong template log.
+3. **P1 — Nushell, thứ tự Uninstall & Update rollback:** Bổ sung `shellNu` (kể cả raw string `r#'...'#` và refresh `PATH`); đảo thứ tự Windows `uninstall` (tạo + chạy script thành công trước khi sửa `PATH`/xóa file); thêm sao lưu `scli.exe.bak` rollback khi `update`.
+4. **P2 — Hardening CI & Fuzzing:** Pin toàn bộ action theo commit SHA thật; thêm `test-matrix` (Ubuntu kèm `fish`, macOS, Windows); thêm `actions/attest-build-provenance`; kiểm tra `microsoft/winget-pkgs` có xác thực token; thêm [fuzz_test.go](file:///d:/SHARED/Github/scli/fuzz_test.go).
+5. **P3 & sửa deep bug:** PID marker + `sync.Once` + chặn `log -e` trong `tutorial`; đọc xuyên log xoay vòng (chèn `\n` nếu thiếu) + lock cho `log -c`; escape quote trong `parseTOMLLineKey` và `splitCommandFields`; tách tài liệu thành [README.md](file:///d:/SHARED/Github/scli/README.md), [COMMAND_LISTS.md](file:///d:/SHARED/Github/scli/COMMAND_LISTS.md), [docs/CONFIGURATION.md](file:///d:/SHARED/Github/scli/docs/CONFIGURATION.md), [docs/DEVELOPMENT.md](file:///d:/SHARED/Github/scli/docs/DEVELOPMENT.md); thêm `.gitattributes`.
 
 ---
 

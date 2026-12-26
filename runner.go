@@ -31,6 +31,7 @@ const (
 	shellFish
 	shellPowerShell
 	shellCMD
+	shellNu
 )
 
 type quoteContext int
@@ -166,7 +167,9 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 		return 0
 	}
 
-	flag := ""
+	showFlag := false
+	testFlag := false
+	skipFlag := false
 	noLogFlag := false
 	assignments := map[string]string{}
 	for _, arg := range args {
@@ -175,11 +178,26 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 			continue
 		}
 		if isShortcutFlag(arg) {
-			if flag != "" {
-				fmt.Fprintln(a.err, "Chỉ được dùng một flag hành động (-s/-t/--skip) sau shortcut.")
-				return 2
+			switch normalizeShortcutFlag(arg) {
+			case "show":
+				if showFlag || testFlag || skipFlag {
+					fmt.Fprintln(a.err, "Không thể kết hợp -s/--show với -t/--test hoặc --skip.")
+					return 2
+				}
+				showFlag = true
+			case "test":
+				if showFlag || testFlag {
+					fmt.Fprintln(a.err, "Chỉ được dùng một -t/--test (có thể kết hợp với --skip).")
+					return 2
+				}
+				testFlag = true
+			case "skip":
+				if showFlag || skipFlag {
+					fmt.Fprintln(a.err, "Không thể kết hợp --skip với -s/--show hoặc lặp lại --skip.")
+					return 2
+				}
+				skipFlag = true
 			}
-			flag = normalizeShortcutFlag(arg)
 			continue
 		}
 		name, value, ok := parseAssignment(arg)
@@ -194,7 +212,7 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 		assignments[name] = value
 	}
 
-	shouldLog := flag != "test" && flag != "show" && !noLogFlag
+	shouldLog := !testFlag && !showFlag && !noLogFlag
 	logError := func(logScope scope, message string) {
 		if shouldLog {
 			a.logRecord(logScope, "ERROR", "-", 2, message)
@@ -227,19 +245,22 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 		logError(selected, fmt.Sprintf("ambiguous system command key %q", key))
 		return 2
 	}
-	if flag == "show" {
-		fmt.Fprintln(a.out, command)
+	if showFlag {
+		fmt.Fprintln(a.out, maskCommandSecrets(command))
 		return 0
 	}
 	shell, shellArgs := detectShell()
-	expanded, logCommand, err := a.expandDetailed(command, assignments, flag == "skip", shell)
+	expanded, logCommand, err := a.expandDetailed(command, assignments, skipFlag, shell)
 	if err != nil {
-		fmt.Fprintf(a.err, "Lỗi biến khi chạy %s:\n  %s\n  %v\n", key, command, err)
+		fmt.Fprintf(a.err, "Lỗi biến khi chạy %s:\n  %s\n  %v\n", key, maskCommandSecrets(command), err)
 		logError(selected, err.Error())
 		return 2
 	}
-	if flag == "test" {
-		fmt.Fprintln(a.out, expanded)
+	if testFlag {
+		if expanded != logCommand {
+			fmt.Fprintln(a.err, "Lưu ý: giá trị nhạy cảm đã được ẩn thành *** trong output -t/--test.")
+		}
+		fmt.Fprintln(a.out, logCommand)
 		return 0
 	}
 	exitCode, runErr := a.executeShellWith(shell, shellArgs, expanded)
@@ -259,10 +280,10 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 func (a *app) printShortcutHelp(sc scope, key string) {
 	command, selected, _, _, noLog, code := a.lookupShortcutState(sc, key, false, false)
 	if code != 0 {
-		fmt.Fprintf(a.out, "Cách chạy shortcut:\n  scli %s [flag] [ten=gia_tri ...]\n\nFlag:\n  -s, --show   Chỉ hiển thị lệnh gốc\n  -t, --test   Thay placeholder (theo shell) và in lệnh, không chạy\n  --skip       Dùng giá trị mặc định cho placeholder\n  --no-log     Không ghi vào lịch sử chạy\n", key)
+		fmt.Fprintf(a.out, "Cách chạy shortcut:\n  scli %s [flag] [ten=gia_tri ...]\n\nFlag:\n  -s, --show   Chỉ hiển thị lệnh gốc\n  -t, --test   Thay placeholder (theo shell) và in lệnh, không chạy (kết hợp được với --skip)\n  --skip       Dùng giá trị mặc định cho placeholder\n  --no-log     Không ghi vào lịch sử chạy\n", key)
 		return
 	}
-	fmt.Fprintf(a.out, "Shortcut: %s (%s)\nLệnh:     %s\n", key, scopeLabel(selected), command)
+	fmt.Fprintf(a.out, "Shortcut: %s (%s)\nLệnh:     %s\n", key, scopeLabel(selected), maskCommandSecrets(command))
 	if noLog {
 		fmt.Fprintln(a.out, "Logging:  tắt (--no-log)")
 	}
@@ -270,7 +291,7 @@ func (a *app) printShortcutHelp(sc scope, key string) {
 	if ps := placeholderSummaries(command); len(ps) > 0 {
 		fmt.Fprintf(a.out, "\nPlaceholder:\n  %s\n", strings.Join(ps, ", "))
 	}
-	fmt.Fprintln(a.out, "\nFlag:\n  -s, --show   Chỉ hiển thị lệnh gốc\n  -t, --test   Thay placeholder (theo shell) và in lệnh, không chạy\n  --skip       Dùng giá trị mặc định cho placeholder\n  --no-log     Không ghi vào lịch sử chạy")
+	fmt.Fprintln(a.out, "\nFlag:\n  -s, --show   Chỉ hiển thị lệnh gốc\n  -t, --test   Thay placeholder (theo shell) và in lệnh, không chạy (kết hợp được với --skip)\n  --skip       Dùng giá trị mặc định cho placeholder\n  --no-log     Không ghi vào lịch sử chạy")
 }
 
 func isShortcutFlag(s string) bool {
@@ -294,6 +315,9 @@ func normalizeShortcutFlag(s string) string {
 }
 
 func parsePlaceholders(command string) ([]placeholder, error) {
+	if !strings.ContainsRune(command, '{') {
+		return nil, nil
+	}
 	matches := placeholderRE.FindAllStringSubmatchIndex(command, -1)
 	var result []placeholder
 	for _, m := range matches {
@@ -334,9 +358,77 @@ func formatPlaceholderDisplay(p placeholder) string {
 	b.WriteString(p.name)
 	if p.hasDef {
 		b.WriteByte('=')
-		b.WriteString(p.def)
+		if p.secret {
+			b.WriteString("***")
+		} else {
+			b.WriteString(maskSecretLiterals(p.def))
+		}
 	}
 	b.WriteByte('}')
+	return b.String()
+}
+
+func maskSecretLiterals(s string) string {
+	const prefix = "SECRET("
+	if !strings.Contains(s, prefix) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		idx := strings.Index(s[i:], prefix)
+		if idx < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		start := i + idx
+		b.WriteString(s[i:start])
+		bodyStart := start + len(prefix)
+		depth := 1
+		end := -1
+		for j := bodyStart; j < len(s); j++ {
+			if s[j] == '(' {
+				depth++
+			} else if s[j] == ')' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end < 0 {
+			b.WriteString("SECRET(***)")
+			break
+		}
+		b.WriteString("SECRET(***)")
+		i = end + 1
+	}
+	return b.String()
+}
+
+func maskCommandSecrets(command string) string {
+	if !strings.ContainsAny(command, "{}") && !strings.Contains(command, "SECRET(") {
+		return command
+	}
+	ps, _ := parsePlaceholders(command)
+	if len(ps) == 0 {
+		return maskSecretLiterals(command)
+	}
+	var b strings.Builder
+	b.Grow(len(command))
+	last := 0
+	for _, p := range ps {
+		b.WriteString(maskSecretLiterals(command[last:p.start]))
+		if p.secret && p.hasDef {
+			b.WriteString(formatPlaceholderDisplay(p))
+		} else {
+			b.WriteString(maskSecretLiterals(command[p.start:p.end]))
+		}
+		last = p.end
+	}
+	b.WriteString(maskSecretLiterals(command[last:]))
 	return b.String()
 }
 
@@ -361,6 +453,9 @@ func placeholderSummaries(command string) []string {
 }
 
 func validatePlaceholders(command string) error {
+	if !strings.ContainsAny(command, "{}") {
+		return nil
+	}
 	ps, _ := parsePlaceholders(command)
 	masked := []byte(command)
 	for _, p := range ps {
@@ -369,9 +464,11 @@ func validatePlaceholders(command string) error {
 		}
 	}
 	// Leave shell environment expansions such as ${HOME} untouched.
-	for _, span := range shellVarRE.FindAllStringIndex(command, -1) {
-		for i := span[0]; i < span[1]; i++ {
-			masked[i] = ' '
+	if strings.Contains(command, "${") {
+		for _, span := range shellVarRE.FindAllStringIndex(command, -1) {
+			for i := span[0]; i < span[1]; i++ {
+				masked[i] = ' '
+			}
 		}
 	}
 	if strings.ContainsAny(string(masked), "{}") {
@@ -447,11 +544,21 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 		// Write interactive prompts to stderr so stdout stays clean for piping.
 		promptTag := formatPlaceholderDisplay(placeholder{name: p.name, raw: p.raw, secret: p.secret})
 		if p.hasDef {
-			fmt.Fprintf(a.err, "Enter input %s [default: %s]: ", promptTag, p.def)
+			displayDef := maskSecretLiterals(p.def)
+			if p.secret {
+				displayDef = "***"
+			}
+			fmt.Fprintf(a.err, "Enter input %s [default: %s]: ", promptTag, displayDef)
 		} else {
 			fmt.Fprintf(a.err, "Enter input %s: ", promptTag)
 		}
-		raw, err := a.in.ReadString('\n')
+		var raw string
+		var err error
+		if p.secret {
+			raw, err = readSecretLine(a.in, a.stdinFile, a.err)
+		} else {
+			raw, err = a.in.ReadString('\n')
+		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", "", fmt.Errorf("không đọc được {%s}: %w", p.name, err)
 		}
@@ -460,6 +567,9 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 			if p.hasDef {
 				value, isSecret, err := normalizeInputDetailed(p.def)
 				if err != nil {
+					if p.secret {
+						return "", "", fmt.Errorf("placeholder {%s}: giá trị nhạy cảm không hợp lệ", p.name)
+					}
 					return "", "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
 				}
 				if isSecret {
@@ -488,8 +598,9 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 	var logBuf strings.Builder
 	last := 0
 	for _, p := range ps {
-		execBuf.WriteString(command[last:p.start])
-		logBuf.WriteString(command[last:p.start])
+		literal := command[last:p.start]
+		execBuf.WriteString(literal)
+		logBuf.WriteString(maskSecretLiterals(literal))
 
 		val := values[p.name]
 		if strings.ContainsRune(val, '\x00') {
@@ -516,8 +627,9 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 		}
 		last = p.end
 	}
-	execBuf.WriteString(command[last:])
-	logBuf.WriteString(command[last:])
+	tail := command[last:]
+	execBuf.WriteString(tail)
+	logBuf.WriteString(maskSecretLiterals(tail))
 	return execBuf.String(), logBuf.String(), nil
 }
 
@@ -526,10 +638,32 @@ func normalizeInput(raw string) (string, error) {
 	return val, err
 }
 
+func unwrapFuncCall(s, name string) (string, bool) {
+	prefix := name + "("
+	if !strings.HasPrefix(s, prefix) || !strings.HasSuffix(s, ")") {
+		return "", false
+	}
+	depth := 1
+	for i := len(prefix); i < len(s); i++ {
+		if s[i] == '(' {
+			depth++
+		} else if s[i] == ')' {
+			depth--
+			if depth == 0 {
+				if i != len(s)-1 {
+					return "", false
+				}
+				return s[len(prefix) : len(s)-1], true
+			}
+		}
+	}
+	return "", false
+}
+
 func normalizeInputDetailed(raw string) (string, bool, error) {
 	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "NUM(") && strings.HasSuffix(s, ")") {
-		inner := strings.TrimSpace(s[4 : len(s)-1])
+	if inner, ok := unwrapFuncCall(s, "NUM"); ok {
+		inner = strings.TrimSpace(inner)
 		inner = strings.ReplaceAll(inner, ",", ".")
 		if strings.ContainsRune(inner, '_') {
 			return "", false, fmt.Errorf("NUM(%s) không phải số hợp lệ", inner)
@@ -540,11 +674,11 @@ func normalizeInputDetailed(raw string) (string, bool, error) {
 		}
 		return inner, false, nil
 	}
-	if strings.HasPrefix(s, "STR(") && strings.HasSuffix(s, ")") {
-		return s[4 : len(s)-1], false, nil
+	if inner, ok := unwrapFuncCall(s, "STR"); ok {
+		return inner, false, nil
 	}
-	if strings.HasPrefix(s, "SECRET(") && strings.HasSuffix(s, ")") {
-		return s[7 : len(s)-1], true, nil
+	if inner, ok := unwrapFuncCall(s, "SECRET"); ok {
+		return inner, true, nil
 	}
 	return raw, false, nil
 }
@@ -558,6 +692,8 @@ func detectShellFamily(shell string) shellFamily {
 		return shellPowerShell
 	case "fish", "fish.exe":
 		return shellFish
+	case "nu", "nu.exe":
+		return shellNu
 	case "":
 		if runtime.GOOS == "windows" {
 			return shellCMD
@@ -632,6 +768,67 @@ func placeholderQuoteContext(command string, pos int, fam shellFamily) quoteCont
 						i++
 						continue
 					}
+					ctx = ctxUnquoted
+				}
+			}
+		}
+	case shellNu:
+		runes := []rune(prefix)
+		for i := 0; i < len(runes); i++ {
+			r := runes[i]
+			switch ctx {
+			case ctxUnquoted:
+				// Skip Nushell raw strings r#'...'# / r##'...'## so quotes inside do not flip context.
+				if r == 'r' && i+1 < len(runes) && runes[i+1] == '#' {
+					hashes := 0
+					j := i + 1
+					for j < len(runes) && runes[j] == '#' {
+						hashes++
+						j++
+					}
+					if j < len(runes) && runes[j] == '\'' {
+						closed := false
+						for k := j + 1; k < len(runes); k++ {
+							if runes[k] == '\'' && k+hashes < len(runes) {
+								allHash := true
+								for h := 1; h <= hashes; h++ {
+									if runes[k+h] != '#' {
+										allHash = false
+										break
+									}
+								}
+								if allHash {
+									i = k + hashes
+									closed = true
+									break
+								}
+							}
+						}
+						if closed {
+							continue
+						}
+						return ctxSingleQuote
+					}
+				}
+				if r == '\'' {
+					ctx = ctxSingleQuote
+				} else if r == '"' {
+					ctx = ctxDoubleQuote
+				}
+			case ctxSingleQuote:
+				if r == '\'' {
+					if i+1 < len(runes) && runes[i+1] == '\'' {
+						i++
+						continue
+					}
+					ctx = ctxUnquoted
+				}
+			case ctxDoubleQuote:
+				if r == '\\' {
+					i++
+					continue
+				}
+				if r == '"' {
 					ctx = ctxUnquoted
 				}
 			}
@@ -735,6 +932,18 @@ func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, er
 				return val, nil
 			}
 			return "'" + escapeFishSingleContent(val) + "'", nil
+		}
+	case shellNu:
+		switch ctx {
+		case ctxSingleQuote:
+			return strings.ReplaceAll(val, "'", "''"), nil
+		case ctxDoubleQuote:
+			return escapeNuDoubleContent(val), nil
+		default:
+			if isSafeBareword(val, shellNu) {
+				return val, nil
+			}
+			return quoteNuLiteral(val), nil
 		}
 	default: // shellPOSIX
 		switch ctx {
@@ -1033,6 +1242,39 @@ func toMSYSPath(winPath string) string {
 	return s
 }
 
+func escapeNuDoubleContent(val string) string {
+	var b strings.Builder
+	b.Grow(len(val))
+	for i := 0; i < len(val); i++ {
+		switch c := val[i]; c {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func quoteNuLiteral(val string) string {
+	if !strings.ContainsRune(val, '\'') {
+		return "'" + val + "'"
+	}
+	hashes := "#"
+	for strings.Contains(val, "'"+hashes) {
+		hashes += "#"
+	}
+	return "r" + hashes + "'" + val + "'" + hashes
+}
+
 func formatRefreshPathCommand(shell, dir string) string {
 	base := strings.ToLower(pathBaseAnySlash(shell))
 	switch base {
@@ -1040,10 +1282,12 @@ func formatRefreshPathCommand(shell, dir string) string {
 		return `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')`
 	case "cmd", "cmd.exe":
 		return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, dir)
-	case "bash", "bash.exe", "zsh", "sh":
+	case "bash", "bash.exe", "zsh", "zsh.exe", "sh", "sh.exe", "dash", "ash", "ksh":
 		return fmt.Sprintf(`export PATH="$PATH:%s"`, toMSYSPath(dir))
-	case "fish":
+	case "fish", "fish.exe":
 		return fmt.Sprintf(`set -gx PATH $PATH "%s"`, toMSYSPath(dir))
+	case "nu", "nu.exe":
+		return fmt.Sprintf(`$env.PATH = ($env.PATH | append %s)`, quoteNuLiteral(dir))
 	default:
 		return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, dir)
 	}
@@ -1054,6 +1298,13 @@ func resolveShell(value string) string {
 		return value
 	}
 	if p, err := exec.LookPath(value); err == nil {
+		if runtime.GOOS == "windows" && (strings.EqualFold(value, "bash") || strings.EqualFold(value, "bash.exe")) {
+			if strings.Contains(strings.ToLower(p), `\windowsapps\bash.exe`) {
+				if gb := gitBashFallback(); gb != "" {
+					return gb
+				}
+			}
+		}
 		return p
 	}
 	return value
@@ -1067,11 +1318,26 @@ func splitCommandFields(input string) []string {
 	for i := 0; i < len(input); i++ {
 		c := input[i]
 		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(input) {
+				next := input[i+1]
+				if next == '"' || next == '\\' {
+					cur.WriteByte(next)
+					i++
+					hasToken = true
+					continue
+				}
+			}
 			if c == inQuote {
 				inQuote = 0
 			} else {
 				cur.WriteByte(c)
 			}
+			hasToken = true
+			continue
+		}
+		if c == '\\' && i+1 < len(input) && (input[i+1] == '"' || input[i+1] == '\'') {
+			cur.WriteByte(input[i+1])
+			i++
 			hasToken = true
 			continue
 		}

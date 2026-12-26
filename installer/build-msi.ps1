@@ -16,7 +16,7 @@ if (-not $Version) {
 }
 $Version = $Version.Trim().TrimStart('v')
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Invalid MSI version '$Version'. Expected numeric semantic version such as 0.1.4."
+    throw "Invalid MSI version '$Version'. Expected numeric semantic version such as 0.1.5."
 }
 
 $wixCmd = Get-Command wix -ErrorAction SilentlyContinue

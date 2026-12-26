@@ -36,6 +36,7 @@ const (
 
 type app struct {
 	in             *bufio.Reader
+	stdinFile      *os.File
 	out            io.Writer
 	err            io.Writer
 	cwd            string
@@ -55,7 +56,7 @@ func newApp() *app {
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
-	return &app{in: bufio.NewReader(os.Stdin), out: os.Stdout, err: os.Stderr, cwd: cwd, exe: exe}
+	return &app{in: bufio.NewReader(os.Stdin), stdinFile: os.Stdin, out: os.Stdout, err: os.Stderr, cwd: cwd, exe: exe}
 }
 
 func builtinCommands() []string {
@@ -134,6 +135,10 @@ dispatch:
 		a.printHelp()
 		return 0
 	case "version", "--version", "-V":
+		if hasHelpFlag(argv) {
+			a.printSubcommandHelp("version")
+			return 0
+		}
 		fmt.Fprintf(a.out, "scli %s\n", appVersion)
 		return 0
 	case "update":
@@ -190,7 +195,7 @@ func (a *app) printHelp() {
   scli tutorial [flag]         Hướng dẫn trong môi trường ảo (--basic|--advance|--all|-a|--exit)
   scli init                    Tạo .scli/private.toml trong thư mục hiện tại
   scli add [--no-log] k=v      Thêm shortcut (lỗi nếu trùng)
-  scli set [-y] [--no-log] k=v Ghi đè shortcut (có xác nhận, -y để bỏ hỏi)
+  scli set [-y] [--no-log|--log] k=v Ghi đè shortcut (có xác nhận, -y để bỏ hỏi)
   scli edit [--no-log|--log] <key>  Sửa lệnh hoặc bật/tắt log của shortcut
   scli rename old = new        Đổi tên shortcut
   scli remove <key>            Xóa shortcut
@@ -202,7 +207,7 @@ func (a *app) printHelp() {
   scli <key>                   Chạy shortcut
   scli <key> -s                Xem lệnh, không chạy
   scli <key> msg="..."         Truyền placeholder
-  scli <key> -t                Replace và in lệnh, không chạy
+  scli <key> -t [--skip]       Replace (có thể dùng mặc định) và in lệnh, không chạy
   scli <key> --skip            Bỏ hỏi, dùng giá trị mặc định
   scli <key> --no-log          Chạy nhưng không ghi vào log
   scli help <lệnh>             Xem hướng dẫn chi tiết cho một lệnh
@@ -276,7 +281,7 @@ Thêm thư mục chứa executable SCLI vào User PATH trên Windows và tạo p
 		"doctor": `Cú pháp: scli doctor [--json]
 
 Kiểm tra phiên bản, PATH, shell, editor, tính hợp lệ của public.toml/private.toml và dung lượng log.`,
-		"completion": `Cú pháp: scli completion <bash|zsh|fish|powershell>
+		"completion": `Cú pháp: scli completion <bash|zsh|fish|powershell|pwsh>
 
 In script hoàn thiện tự động (Tab) ra stdout để thêm vào cấu hình shell.`,
 		"tutorial": `Cú pháp: scli tutorial [--basic|--advance|--all|-a|--exit] [--auto]

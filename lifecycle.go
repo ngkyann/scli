@@ -52,7 +52,12 @@ func repositoryOwnerName(value string) (string, bool) {
 	value = strings.TrimPrefix(value, "https://github.com/")
 	value = strings.TrimPrefix(value, "http://github.com/")
 	value = strings.TrimPrefix(value, "git@github.com:")
-	if value == "" || strings.Contains(value, " ") || strings.Count(value, "/") != 1 {
+	if value == "" || strings.ContainsAny(value, " \t\r\n?#") || strings.Count(value, "/") != 1 {
+		return "", false
+	}
+	parts := strings.SplitN(value, "/", 2)
+	owner, repo := parts[0], parts[1]
+	if owner == "" || repo == "" || owner == "." || owner == ".." || repo == "." || repo == ".." {
 		return "", false
 	}
 	return value, true
@@ -471,7 +476,8 @@ func (a *app) update(args []string) int {
 		return 0
 	}
 
-	if err := validateBatchPath(tmpPath, a.exe); err != nil {
+	bakPath := a.exe + ".bak"
+	if err := validateBatchPath(tmpPath, a.exe, bakPath); err != nil {
 		_ = os.Remove(tmpPath)
 		fmt.Fprintln(a.err, "Đường dẫn executable chứa ký tự không hợp lệ.")
 		return 1
@@ -482,10 +488,20 @@ func (a *app) update(args []string) int {
 		fmt.Fprintln(a.err, "Đường dẫn script cập nhật chứa ký tự không hợp lệ.")
 		return 1
 	}
+	escTmp := escapeBatchPath(tmpPath)
+	escExe := escapeBatchPath(a.exe)
+	escBak := escapeBatchPath(bakPath)
 	content := "@echo off\r\n" +
-		"timeout /t 2 /nobreak >nul\r\n" +
-		"move /y \"" + escapeBatchPath(tmpPath) + "\" \"" + escapeBatchPath(a.exe) + "\" >nul\r\n" +
-		"del \"%~f0\"\r\n"
+		"ping -n 3 127.0.0.1 >nul\r\n" +
+		"copy /y \"" + escExe + "\" \"" + escBak + "\" >nul 2>&1\r\n" +
+		"move /y \"" + escTmp + "\" \"" + escExe + "\" >nul\r\n" +
+		"if errorlevel 1 (\r\n" +
+		"  if exist \"" + escBak + "\" move /y \"" + escBak + "\" \"" + escExe + "\" >nul 2>&1\r\n" +
+		"  del /q /f \"" + escTmp + "\" >nul 2>&1\r\n" +
+		") else (\r\n" +
+		"  del /q /f \"" + escBak + "\" >nul 2>&1\r\n" +
+		")\r\n" +
+		"del \"%~f0\" >nul 2>&1\r\n"
 	if err := os.WriteFile(batPath, []byte(content), 0o600); err != nil {
 		_ = os.Remove(tmpPath)
 		fmt.Fprintf(a.err, "Không tạo được script cập nhật: %v\n", err)
@@ -578,47 +594,103 @@ func (a *app) uninstall(args []string) int {
 
 	publicPath := a.publicPath()
 	logPath := filepath.Join(filepath.Dir(publicPath), "log.txt")
+	var privDirs []string
 	if removeAll {
-		a.removePrivateDirsForUninstall(a.privateDirsForUninstall())
+		privDirs = a.privateDirsForUninstall()
 	}
-	removeLogBackups(logPath)
 
 	if runtime.GOOS == "windows" {
-		if err := a.updateWindowsUserPath(filepath.Dir(a.exe), true); err != nil {
-			fmt.Fprintf(a.err, "Cảnh báo: không xóa SCLI khỏi PATH người dùng: %v\n", err)
-		}
+		// Validate all paths and create + launch the cleanup script BEFORE
+		// mutating PATH or deleting any user data.
 		batPath := filepath.Join(filepath.Dir(a.exe), ".scli-uninstall-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".bat")
-		if err := validateBatchPath(a.exe, publicPath, logPath, batPath); err != nil {
-			fmt.Fprintln(a.err, "Đường dẫn chứa ký tự không hợp lệ.")
+		backups := logBackupPaths(logPath)
+		pathsToCheck := []string{a.exe, publicPath, logPath, batPath}
+		pathsToCheck = append(pathsToCheck, backups...)
+		pathsToCheck = append(pathsToCheck, privDirs...)
+		if err := validateBatchPath(pathsToCheck...); err != nil {
+			fmt.Fprintln(a.err, "Đường dẫn chứa ký tự không hợp lệ; chưa thay đổi dữ liệu nào.")
 			return 1
 		}
-		content := "@echo off\r\n" +
-			"timeout /t 2 /nobreak >nul\r\n" +
-			"del /q /f \"" + escapeBatchPath(a.exe) + "\" >nul 2>&1\r\n" +
-			"del /q /f \"" + escapeBatchPath(publicPath) + "\" >nul 2>&1\r\n" +
-			"del /q /f \"" + escapeBatchPath(logPath) + "\" >nul 2>&1\r\n" +
-			"del \"%~f0\" >nul 2>&1\r\n"
-		if err := os.WriteFile(batPath, []byte(content), 0o600); err != nil {
-			fmt.Fprintf(a.err, "Không tạo được script gỡ cài đặt: %v\n", err)
+
+		var sb strings.Builder
+		sb.WriteString("@echo off\r\n")
+		sb.WriteString("ping -n 3 127.0.0.1 >nul\r\n")
+		sb.WriteString("del /q /f \"" + escapeBatchPath(a.exe) + "\" >nul 2>&1\r\n")
+		sb.WriteString("del /q /f \"" + escapeBatchPath(publicPath) + "\" >nul 2>&1\r\n")
+		sb.WriteString("del /q /f \"" + escapeBatchPath(logPath) + "\" >nul 2>&1\r\n")
+		for _, bp := range backups {
+			sb.WriteString("del /q /f \"" + escapeBatchPath(bp) + "\" >nul 2>&1\r\n")
+		}
+		exeClean := normalizeDirForCompare(filepath.Clean(a.exe))
+		for _, dir := range privDirs {
+			dirPrefix := normalizeDirForCompare(dir) + string(filepath.Separator)
+			if strings.HasPrefix(exeClean, dirPrefix) {
+				privLog := filepath.Join(dir, "log.txt")
+				sb.WriteString("del /q /f \"" + escapeBatchPath(filepath.Join(dir, "private.toml")) + "\" >nul 2>&1\r\n")
+				sb.WriteString("del /q /f \"" + escapeBatchPath(privLog) + "\" >nul 2>&1\r\n")
+				for _, pbp := range logBackupPaths(privLog) {
+					sb.WriteString("del /q /f \"" + escapeBatchPath(pbp) + "\" >nul 2>&1\r\n")
+				}
+				continue
+			}
+			sb.WriteString("rmdir /s /q \"" + escapeBatchPath(dir) + "\" >nul 2>&1\r\n")
+		}
+		sb.WriteString("del \"%~f0\" >nul 2>&1\r\n")
+
+		if err := os.WriteFile(batPath, []byte(sb.String()), 0o600); err != nil {
+			fmt.Fprintf(a.err, "Không tạo được script gỡ cài đặt (chưa xóa file hay PATH): %v\n", err)
 			return 1
 		}
 		if err := startWindowsHiddenBatch(batPath); err != nil {
 			_ = os.Remove(batPath)
-			fmt.Fprintf(a.err, "Không khởi chạy được trình gỡ cài đặt: %v\n", err)
+			fmt.Fprintf(a.err, "Không khởi chạy được trình gỡ cài đặt (chưa xóa file hay PATH): %v\n", err)
+			return 1
+		}
+		if err := a.updateWindowsUserPath(filepath.Dir(a.exe), true); err != nil {
+			fmt.Fprintf(a.err, "Cảnh báo (gỡ một phần): đã lên lịch xóa file SCLI nhưng chưa xóa được khỏi PATH người dùng: %v\n", err)
 			return 1
 		}
 		fmt.Fprintln(a.out, "SCLI sẽ được gỡ sau khi tiến trình hiện tại thoát.")
 		return 0
 	}
 
+	var failed []string
 	removeIfExists := func(path string) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(a.err, "Cảnh báo: không xóa được %s: %v\n", path, err)
+			failed = append(failed, fmt.Sprintf("%s: %v", path, err))
 		}
+	}
+	for _, bp := range logBackupPaths(logPath) {
+		removeIfExists(bp)
 	}
 	removeIfExists(logPath)
 	removeIfExists(publicPath)
 	removeIfExists(a.exe)
+	if removeAll {
+		exeClean := normalizeDirForCompare(filepath.Clean(a.exe))
+		for _, dir := range privDirs {
+			dirPrefix := normalizeDirForCompare(dir) + string(filepath.Separator)
+			if strings.HasPrefix(exeClean, dirPrefix) {
+				privLog := filepath.Join(dir, "log.txt")
+				for _, pbp := range logBackupPaths(privLog) {
+					removeIfExists(pbp)
+				}
+				removeIfExists(privLog)
+				removeIfExists(filepath.Join(dir, "private.toml"))
+				continue
+			}
+			if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				failed = append(failed, fmt.Sprintf("%s: %v", dir, err))
+			}
+		}
+	}
+	if len(failed) > 0 {
+		fmt.Fprintln(a.err, "Gỡ cài đặt hoàn thành một phần; không xóa được:")
+		for _, item := range failed {
+			fmt.Fprintf(a.err, "  - %s\n", item)
+		}
+		return 1
+	}
 	fmt.Fprintln(a.out, "Đã gỡ SCLI khỏi máy.")
 	return 0
 }

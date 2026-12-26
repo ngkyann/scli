@@ -155,13 +155,31 @@ func buildShellExecCommand(shell string, args []string, command string) (*exec.C
 	return exec.Command(shell, append(args, command)...), nil
 }
 
+func isWindowsPIDAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	procs, ok := snapshotProcesses()
+	if !ok {
+		return false
+	}
+	info, exists := procs[uint32(pid)]
+	if !exists {
+		return false
+	}
+	name := strings.ToLower(info.exeName)
+	return strings.Contains(name, "scli")
+}
+
 func startWindowsHiddenBatch(batPath string) error {
 	if err := validateBatchPath(batPath); err != nil {
 		return err
 	}
 	cmd := exec.Command("cmd.exe")
+	cmd.Env = append(os.Environ(), "SCLI_BAT_PATH="+batPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CmdLine: `cmd.exe /d /c start "" /b "` + batPath + `"`,
+		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
+		CmdLine:       `cmd.exe /d /v:off /c "%SCLI_BAT_PATH%"`,
 	}
 	return cmd.Start()
 }

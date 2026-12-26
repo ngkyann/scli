@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -21,7 +22,11 @@ type dictData struct {
 }
 
 func isPrivateDictPath(path string) bool {
-	return filepath.Base(filepath.Dir(filepath.Clean(path))) == ".scli"
+	base := filepath.Base(filepath.Dir(filepath.Clean(path)))
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(base, ".scli")
+	}
+	return base == ".scli"
 }
 
 func (a *app) publicPath() string {
@@ -160,12 +165,14 @@ func (a *app) loadDictState(path string) (dictData, error) {
 
 func (a *app) saveDict(path string, items map[string]string) error {
 	noLog := map[string]bool{}
-	if prev, err := a.loadDictState(path); err == nil {
-		for k, v := range prev.noLog {
-			if v {
-				if _, exists := items[k]; exists {
-					noLog[k] = true
-				}
+	prev, err := a.loadDictState(path)
+	if err != nil {
+		return err
+	}
+	for k, v := range prev.noLog {
+		if v {
+			if _, exists := items[k]; exists {
+				noLog[k] = true
 			}
 		}
 	}
@@ -215,6 +222,17 @@ func (a *app) saveDictState(path string, state dictData) error {
 	return atomicWriteFile(path, encoded, mode)
 }
 
+func formatNoLogTOMLLine(key string) (string, error) {
+	if keyRE.MatchString(key) {
+		return key + " = true", nil
+	}
+	var lineBuf bytes.Buffer
+	if err := toml.NewEncoder(&lineBuf).Encode(map[string]bool{key: true}); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(lineBuf.String(), "\r\n"), nil
+}
+
 func encodeDictFull(state dictData) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := toml.NewEncoder(&buf)
@@ -227,11 +245,12 @@ func encodeDictFull(state dictData) ([]byte, error) {
 		}
 		buf.WriteString("[_no_log]\n")
 		for _, k := range sortedBoolKeys(state.noLog) {
-			var lineBuf bytes.Buffer
-			if err := toml.NewEncoder(&lineBuf).Encode(map[string]bool{k: true}); err != nil {
+			line, err := formatNoLogTOMLLine(k)
+			if err != nil {
 				return nil, err
 			}
-			buf.Write(lineBuf.Bytes())
+			buf.WriteString(line)
+			buf.WriteByte('\n')
 		}
 	}
 	return buf.Bytes(), nil
@@ -257,12 +276,47 @@ func parseTOMLLineKey(trimmed string) (key string, rest string, ok bool) {
 	var rawKey string
 	if strings.HasPrefix(trimmed, `"`) || strings.HasPrefix(trimmed, `'`) {
 		quote := trimmed[0]
-		end := strings.IndexByte(trimmed[1:], quote)
+		end := -1
+		escaped := false
+		for i := 1; i < len(trimmed); i++ {
+			c := trimmed[i]
+			if quote == '"' {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if c == '\\' {
+					escaped = true
+					continue
+				}
+			}
+			if c == quote {
+				end = i
+				break
+			}
+		}
 		if end < 0 {
 			return "", "", false
 		}
-		rawKey = trimmed[1 : 1+end]
-		after := strings.TrimSpace(trimmed[2+end:])
+		if quote == '"' {
+			var ub strings.Builder
+			ub.Grow(end - 1)
+			for i := 1; i < end; i++ {
+				if trimmed[i] == '\\' && i+1 < end {
+					next := trimmed[i+1]
+					if next == '"' || next == '\\' {
+						ub.WriteByte(next)
+						i++
+						continue
+					}
+				}
+				ub.WriteByte(trimmed[i])
+			}
+			rawKey = ub.String()
+		} else {
+			rawKey = trimmed[1:end]
+		}
+		after := strings.TrimSpace(trimmed[end+1:])
 		if !strings.HasPrefix(after, "=") {
 			return "", "", false
 		}
@@ -372,7 +426,15 @@ func decodeRoundTripVerify(raw string, expected dictData) bool {
 		}
 		gotItems[k] = s
 	}
-	return reflect.DeepEqual(gotItems, expected.items) && reflect.DeepEqual(gotNoLog, expected.noLog)
+	if len(gotNoLog) != len(expected.noLog) {
+		return false
+	}
+	for k, v := range expected.noLog {
+		if gotNoLog[k] != v {
+			return false
+		}
+	}
+	return reflect.DeepEqual(gotItems, expected.items)
 }
 
 func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, error) {
@@ -485,11 +547,11 @@ func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, erro
 		}
 		out = append(out, "[_no_log]")
 		for _, k := range sortedBoolKeys(state.noLog) {
-			var lineBuf bytes.Buffer
-			if err := toml.NewEncoder(&lineBuf).Encode(map[string]bool{k: true}); err != nil {
+			line, err := formatNoLogTOMLLine(k)
+			if err != nil {
 				return encodeDictFull(state)
 			}
-			out = append(out, strings.TrimRight(lineBuf.String(), "\r\n"))
+			out = append(out, line)
 		}
 	}
 

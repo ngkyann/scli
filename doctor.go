@@ -114,7 +114,7 @@ func (a *app) doctor(args []string) int {
 	privPath, hasPriv := a.privatePath()
 	if !hasPriv {
 		add("Private dict", "info", `chưa khởi tạo trong thư mục hiện tại hoặc thư mục cha (dùng "scli init" nếu cần)`)
-	} else if _, err := os.Stat(privPath); errors.Is(err, os.ErrNotExist) {
+	} else if fileInfo, err := os.Stat(privPath); errors.Is(err, os.ErrNotExist) {
 		add("Private dict", "info", fmt.Sprintf("thư mục .scli có sẵn nhưng chưa có %s", privPath))
 	} else if err != nil {
 		add("Private dict", "err", fmt.Sprintf("không đọc được %s: %v", privPath, err))
@@ -139,7 +139,7 @@ func (a *app) doctor(args []string) int {
 			if dirInfo, err := os.Stat(filepath.Dir(privPath)); err == nil && dirInfo.Mode().Perm()&0o077 != 0 {
 				permWarnings = append(permWarnings, fmt.Sprintf(".scli có quyền %04o (khuyến nghị 0700)", dirInfo.Mode().Perm()))
 			}
-			if fileInfo, err := os.Stat(privPath); err == nil && fileInfo.Mode().Perm()&0o077 != 0 {
+			if fileInfo.Mode().Perm()&0o077 != 0 {
 				permWarnings = append(permWarnings, fmt.Sprintf("private.toml có quyền %04o (khuyến nghị 0600)", fileInfo.Mode().Perm()))
 			}
 			if len(permWarnings) > 0 {

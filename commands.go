@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -94,7 +96,7 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 			return 2
 		}
 		if !assumeYes {
-			fmt.Fprintf(a.err, "Cảnh báo: key %q đã tồn tại trong %s.\n  Cũ: %s\n  Mới: %s\nGhi đè? (y/N): ", key, label, old, value)
+			fmt.Fprintf(a.err, "Cảnh báo: key %q đã tồn tại trong %s.\n  Cũ: %s\n  Mới: %s\nGhi đè? (y/N): ", key, label, maskCommandSecrets(old), maskCommandSecrets(value))
 			answer, _ := a.in.ReadString('\n')
 			if !isYes(answer) {
 				fmt.Fprintln(a.out, "Đã hủy.")
@@ -182,7 +184,7 @@ func (a *app) editShortcut(sc scope, args []string) int {
 		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(msg))
 		return 0
 	}
-	fmt.Fprintf(a.err, "Lệnh hiện tại: %s\nLệnh mới: ", old)
+	fmt.Fprintf(a.err, "Lệnh hiện tại: %s\nLệnh mới: ", maskCommandSecrets(old))
 	value, err := a.in.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		fmt.Fprintf(a.err, "Không đọc được input: %v\n", err)
@@ -431,7 +433,7 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 					Scope:           scopeName,
 					Path:            filepath.ToSlash(d.info.path),
 					Key:             key,
-					Command:         val,
+					Command:         maskCommandSecrets(val),
 					OverridesPublic: overrides,
 					NoLog:           d.noLog[key],
 					Placeholders:    placeholderSummaries(val),
@@ -484,7 +486,7 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 				if overrides {
 					suffix += "  " + st.yellow("<- override public")
 				}
-				fmt.Fprintf(a.out, "  %-*s = %s%s\n", width, key, value, suffix)
+				fmt.Fprintf(a.out, "  %-*s = %s%s\n", width, key, maskCommandSecrets(value), suffix)
 			} else {
 				suffix := ""
 				if d.noLog[key] {
@@ -562,10 +564,14 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 			continue
 		}
 		seen[p.name] = len(details)
+		defaultVal := maskSecretLiterals(p.def)
+		if p.secret && p.hasDef {
+			defaultVal = "***"
+		}
 		details = append(details, placeholderDetail{
 			Name:     p.name,
 			Required: !p.hasDef,
-			Default:  p.def,
+			Default:  defaultVal,
 			Raw:      p.raw,
 			Secret:   p.secret,
 		})
@@ -575,9 +581,9 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 		Key:             key,
 		Scope:           scopeLabel(selected),
 		Path:            filepath.ToSlash(selectedPath),
-		Command:         command,
+		Command:         maskCommandSecrets(command),
 		OverridesPublic: shadowed != "",
-		ShadowedCommand: shadowed,
+		ShadowedCommand: maskCommandSecrets(shadowed),
 		NoLog:           noLog,
 		Placeholders:    details,
 	}
@@ -682,6 +688,10 @@ func (a *app) showLog(sc scope, args []string) int {
 			}
 			action, export = "export", true
 		case "-o", "--output":
+			if exportPath != "" {
+				fmt.Fprintln(a.err, "Chỉ được chỉ định một đường dẫn export (-o hoặc PATH=).")
+				return 2
+			}
 			if i+1 >= len(args) {
 				fmt.Fprintln(a.err, "Thiếu đường dẫn sau -o/--output.")
 				return 2
@@ -711,7 +721,11 @@ func (a *app) showLog(sc scope, args []string) int {
 			limit = n
 			i++
 		default:
-			if strings.HasPrefix(args[i], "PATH=") && export && exportPath == "" {
+			if strings.HasPrefix(args[i], "PATH=") {
+				if exportPath != "" {
+					fmt.Fprintln(a.err, "Chỉ được chỉ định một đường dẫn export (-o hoặc PATH=).")
+					return 2
+				}
 				exportPath = strings.TrimPrefix(args[i], "PATH=")
 			} else {
 				fmt.Fprintf(a.err, "Tham số log không hợp lệ: %s\n", args[i])
@@ -720,7 +734,7 @@ func (a *app) showLog(sc scope, args []string) int {
 		}
 	}
 	if exportPath != "" && !export {
-		fmt.Fprintln(a.err, "Flag -o/--output chỉ dùng cùng -e/--export.")
+		fmt.Fprintln(a.err, "Flag -o/--output hoặc PATH= chỉ dùng cùng -e/--export.")
 		return 2
 	}
 	if sc == scopeDefault {
@@ -731,16 +745,22 @@ func (a *app) showLog(sc scope, args []string) int {
 		return code
 	}
 	if clear {
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			fmt.Fprintf(a.err, "Không xóa được log: %v\n", err)
+		var clearErr error
+		withLogLock(path, func() {
+			clearErr = os.WriteFile(path, nil, 0o600)
+			if clearErr == nil {
+				removeLogBackups(path)
+			}
+		})
+		if clearErr != nil {
+			fmt.Fprintf(a.err, "Không xóa được log: %v\n", clearErr)
 			return 2
 		}
-		removeLogBackups(path)
 		fmt.Fprintln(a.out, a.outStyle().green("Đã xóa log."))
 		return 0
 	}
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	data, err := readAllLogData(path)
+	if err != nil {
 		fmt.Fprintf(a.err, "Không đọc được log: %v\n", err)
 		return 2
 	}
@@ -913,6 +933,78 @@ func removeLogBackups(path string) {
 	}
 }
 
+func readAllLogData(path string) ([]byte, error) {
+	backups := logBackupPaths(path)
+	// Sort backups from oldest (.N) down to newest (.1).
+	var numbered []struct {
+		num  int
+		path string
+	}
+	base := filepath.Base(path) + "."
+	for _, bp := range backups {
+		if n, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(bp), base)); err == nil {
+			numbered = append(numbered, struct {
+				num  int
+				path string
+			}{num: n, path: bp})
+		}
+	}
+	sort.Slice(numbered, func(i, j int) bool {
+		return numbered[i].num > numbered[j].num
+	})
+	var out []byte
+	for _, item := range numbered {
+		chunk, err := os.ReadFile(item.path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		if len(out) > 0 && out[len(out)-1] != '\n' && len(chunk) > 0 {
+			out = append(out, '\n')
+		}
+		out = append(out, chunk...)
+	}
+	cur, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if len(out) > 0 && out[len(out)-1] != '\n' && len(cur) > 0 {
+		out = append(out, '\n')
+	}
+	out = append(out, cur...)
+	return out, nil
+}
+
+func withLogLock(path string, fn func()) {
+	lockPath := path + ".lock"
+	const (
+		maxAttempts  = 60
+		staleTimeout = 5 * time.Second
+	)
+	acquired := false
+	for i := 0; i < maxAttempts; i++ {
+		lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = lf.Close()
+			acquired = true
+			break
+		}
+		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > staleTimeout {
+			_ = os.Remove(lockPath)
+			continue
+		}
+		// Short jittered backoff to avoid lockstep retries across concurrent shells.
+		jitter := time.Duration((time.Now().UnixNano()+int64(i*7))%11+2) * time.Millisecond
+		time.Sleep(jitter)
+	}
+	if acquired {
+		defer os.Remove(lockPath)
+	}
+	fn()
+}
+
 func (a *app) logRecord(sc scope, status, key string, code int, command string) {
 	path, _, errCode := a.logPath(sc)
 	if errCode != 0 {
@@ -928,15 +1020,19 @@ func (a *app) logRecord(sc scope, status, key string, code int, command string) 
 		return
 	}
 	line := fmt.Sprintf("[%s] %-5s %-8s exit=%-3d %s\n", time.Now().Format("2006-01-02 15:04:05"), status, key, code, sanitizeLogCommand(command))
-	rotateLogIfNeeded(path, int64(len(line)), maxLogBytes(), maxLogBackups())
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		fmt.Fprintf(a.err, "Cảnh báo: không ghi được log: %v\n", err)
-		return
-	}
-	_ = os.Chmod(path, 0o600)
-	defer f.Close()
-	_, _ = f.WriteString(line)
+	withLogLock(path, func() {
+		rotateLogIfNeeded(path, int64(len(line)), maxLogBytes(), maxLogBackups())
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			fmt.Fprintf(a.err, "Cảnh báo: không ghi được log: %v\n", err)
+			return
+		}
+		if runtime.GOOS != "windows" {
+			_ = os.Chmod(path, 0o600)
+		}
+		defer f.Close()
+		_, _ = f.WriteString(line)
+	})
 }
 
 func (a *app) writeJSON(v any) int {

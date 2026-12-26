@@ -7,7 +7,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -93,10 +95,14 @@ func (a *app) tutorial(args []string) int {
 		fmt.Fprintf(a.err, "Không tạo được thư mục tạm cho tutorial: %v\n", err)
 		return 2
 	}
+	var cleanupOnce sync.Once
 	cleanupSandbox := func() {
-		_ = os.RemoveAll(sandboxDir)
+		cleanupOnce.Do(func() {
+			_ = os.RemoveAll(sandboxDir)
+		})
 	}
 	defer cleanupSandbox()
+	_ = os.WriteFile(filepath.Join(sandboxDir, ".scli-tutorial.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
@@ -207,6 +213,30 @@ func (a *app) tutorial(args []string) int {
 	return 0
 }
 
+func isTutorialPIDAlive(pidFile string) bool {
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	if pid == os.Getpid() {
+		return true
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		// On Windows, FindProcess succeeds for exited PIDs; signal 0 is unsupported.
+		// Treat a valid snapshot lookup as authoritative when available.
+		return isWindowsPIDAlive(pid)
+	}
+	return proc.Signal(syscall.Signal(0)) == nil
+}
+
 func (a *app) exitTutorialSandbox() int {
 	pattern := filepath.Join(os.TempDir(), "scli-tutorial-*")
 	matches, err := filepath.Glob(pattern)
@@ -215,9 +245,15 @@ func (a *app) exitTutorialSandbox() int {
 		return 2
 	}
 	removed := 0
+	skipped := 0
 	for _, p := range matches {
 		info, statErr := os.Stat(p)
 		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		pidFile := filepath.Join(p, ".scli-tutorial.pid")
+		if isTutorialPIDAlive(pidFile) {
+			skipped++
 			continue
 		}
 		if err := os.RemoveAll(p); err != nil {
@@ -226,10 +262,16 @@ func (a *app) exitTutorialSandbox() int {
 		}
 		removed++
 	}
-	if removed == 0 {
+	if removed == 0 && skipped == 0 {
 		fmt.Fprintln(a.out, "Không có môi trường ảo tutorial nào đang tồn tại (đã sạch).")
+	} else if removed == 0 && skipped > 0 {
+		fmt.Fprintf(a.out, "Không có sandbox rác nào để xóa (đang giữ nguyên %d phiên tutorial khác đang hoạt động).\n", skipped)
 	} else {
-		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã thoát và dọn sạch %d môi trường ảo tutorial.", removed)))
+		msg := fmt.Sprintf("Đã thoát và dọn sạch %d môi trường ảo tutorial.", removed)
+		if skipped > 0 {
+			msg += fmt.Sprintf(" (Bỏ qua %d phiên khác đang hoạt động.)", skipped)
+		}
+		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(msg))
 	}
 	return 0
 }
@@ -249,7 +291,11 @@ func (a *app) shouldRunTutorialInteractive(autoMode, forceInteractive bool) bool
 	if forceInteractive {
 		return true
 	}
-	inInfo, err1 := os.Stdin.Stat()
+	inFile := a.stdinFile
+	if inFile == nil {
+		inFile = os.Stdin
+	}
+	inInfo, err1 := inFile.Stat()
 	if err1 != nil || inInfo.Mode()&os.ModeCharDevice == 0 {
 		return false
 	}
@@ -331,10 +377,18 @@ func (a *app) runTutorialInteractiveLine(sandbox *app, line string) bool {
 					return false
 				}
 			}
+		case "log":
+			for _, tok := range tokens[cmdIdx+1:] {
+				if tok == "-e" || tok == "--export" || tok == "-o" || tok == "--output" || strings.HasPrefix(tok, "PATH=") {
+					fmt.Fprintln(a.out, "  [Sandbox] Lệnh `log -e/--export` bị chặn trong tutorial để tránh ghi file ra ngoài thư mục tạm.")
+					return false
+				}
+			}
 		}
 	}
 
-	sandbox.in = bufio.NewReader(strings.NewReader(""))
+	sandbox.in = a.in
+	sandbox.stdinFile = a.stdinFile
 	_ = sandbox.run(tokens)
 	return false
 }

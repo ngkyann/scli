@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newCapturedApp(t *testing.T, stdin string) (*app, *bytes.Buffer, *bytes.Buffer) {
@@ -1062,6 +1063,367 @@ func TestTutorialBasicAdvanceAllAndInteractive(t *testing.T) {
 				t.Fatalf("sandbox dir %s still exists after tutorial --exit", dir)
 			}
 			break
+		}
+	}
+}
+
+func TestSecretMaskingEverywhereNushellAndEditorParsing(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+	if err := os.WriteFile(a.publicPath(), []byte(`login = 'echo {*token=super-default-secret} {user=alice}'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// --help must mask secret default.
+	if code := a.run([]string{"login", "--help"}); code != 0 {
+		t.Fatalf("login --help: %d", code)
+	}
+	if strings.Contains(stdout.String(), "super-default-secret") || !strings.Contains(stdout.String(), "{*token=***}") {
+		t.Fatalf("login --help leaked secret default:\n%s", stdout.String())
+	}
+
+	// --show must mask secret default.
+	stdout.Reset()
+	if code := a.run([]string{"login", "--show"}); code != 0 {
+		t.Fatalf("login --show: %d", code)
+	}
+	if strings.Contains(stdout.String(), "super-default-secret") || !strings.Contains(stdout.String(), "{*token=***}") {
+		t.Fatalf("login --show leaked secret default:\n%s", stdout.String())
+	}
+
+	// --test must redact secret values and emit a notice on stderr.
+	stdout.Reset()
+	stderr.Reset()
+	if code := a.run([]string{"login", "--test", "token=runtime-secret-xyz"}); code != 0 {
+		t.Fatalf("login --test: %d %s", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "runtime-secret-xyz") || !strings.Contains(stdout.String(), "***") {
+		t.Fatalf("login --test leaked runtime secret:\n%s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "***") {
+		t.Fatalf("login --test missing redaction notice on stderr: %q", stderr.String())
+	}
+
+	// which (text & JSON) and list (-v & JSON) must mask secret defaults.
+	stdout.Reset()
+	if code := a.run([]string{"which", "--json", "login"}); code != 0 {
+		t.Fatalf("which login: %d", code)
+	}
+	if strings.Contains(stdout.String(), "super-default-secret") {
+		t.Fatalf("which --json leaked secret default:\n%s", stdout.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"list", "-v"}); code != 0 {
+		t.Fatalf("list -v: %d", code)
+	}
+	if strings.Contains(stdout.String(), "super-default-secret") {
+		t.Fatalf("list -v leaked secret default:\n%s", stdout.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"list", "--json"}); code != 0 {
+		t.Fatalf("list --json: %d", code)
+	}
+	if strings.Contains(stdout.String(), "super-default-secret") {
+		t.Fatalf("list --json leaked secret default:\n%s", stdout.String())
+	}
+
+	// Interactive prompt must mask secret default.
+	aPrompt, _, errPrompt := newCapturedApp(t, "\n")
+	execVal, logVal, err := aPrompt.expandDetailed(`echo {*tok=hidden-def}`, nil, false, "bash")
+	if err != nil || execVal != "echo hidden-def" || logVal != "echo ***" {
+		t.Fatalf("prompt default expand = %q, %q, %v", execVal, logVal, err)
+	}
+	if strings.Contains(errPrompt.String(), "hidden-def") || !strings.Contains(errPrompt.String(), "[default: ***]") {
+		t.Fatalf("prompt leaked secret default: %q", errPrompt.String())
+	}
+
+	// Error message when running shortcut with bad arg must mask secret defaults.
+	stderr.Reset()
+	if code := a.run([]string{"login", "typo=1"}); code != 2 {
+		t.Fatalf("login typo: %d", code)
+	}
+	if strings.Contains(stderr.String(), "super-default-secret") {
+		t.Fatalf("error message leaked secret default:\n%s", stderr.String())
+	}
+
+	// Nushell quoting & refresh command.
+	gotNu, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "it's '#raw'#"}, false, "nu.exe")
+	if err != nil || gotNu != "echo r##'it's '#raw'#'##" {
+		t.Fatalf("nushell raw quote = %q, err=%v", gotNu, err)
+	}
+	gotNuDbl, err := a.expandForShell(`echo "{msg}"`, map[string]string{"msg": `a"b\c`}, false, "nu")
+	if err != nil || gotNuDbl != `echo "a\"b\\c"` {
+		t.Fatalf("nushell double quote = %q, err=%v", gotNuDbl, err)
+	}
+	if refresh := formatRefreshPathCommand("nu.exe", `D:\scli`); !strings.Contains(refresh, "$env.PATH = ($env.PATH | append") {
+		t.Fatalf("nushell refresh cmd = %q", refresh)
+	}
+
+	// Editor/command field parser handles escaped quotes and Windows backslashes.
+	fields := splitCommandFields(`"C:\Program Files\VS Code\code.cmd" --wait --title "a \"b\""`)
+	if len(fields) != 4 || fields[0] != `C:\Program Files\VS Code\code.cmd` || fields[3] != `a "b"` {
+		t.Fatalf("splitCommandFields = %#v", fields)
+	}
+
+	// Rotated log reading in chronological order + duplicate -o rejection.
+	aLog, logOut, logErr := newCapturedApp(t, "")
+	pubLog := filepath.Join(filepath.Dir(aLog.publicPath()), "log.txt")
+	_ = os.WriteFile(pubLog+".2", []byte("oldest\n"), 0o600)
+	_ = os.WriteFile(pubLog+".1", []byte("middle\n"), 0o600)
+	_ = os.WriteFile(pubLog, []byte("newest\n"), 0o600)
+	if code := aLog.run([]string{"log", "-n", "3"}); code != 0 {
+		t.Fatalf("log -n 3: %d %s", code, logErr.String())
+	}
+	if logOut.String() != "oldest\nmiddle\nnewest\n" {
+		t.Fatalf("rotated log order = %q", logOut.String())
+	}
+	if code := aLog.run([]string{"log", "-e", "-o", "a.txt", "-o", "b.txt"}); code != 2 {
+		t.Fatalf("duplicate -o should fail with 2, got %d", code)
+	}
+
+	// Completion: rename suggests "=" at position 3.
+	stdout.Reset()
+	if code := a.run([]string{"__complete", "rename", "login", ""}); code != 0 || strings.TrimSpace(stdout.String()) != "=" {
+		t.Fatalf("__complete rename arg3 = %q (code=%d)", stdout.String(), code)
+	}
+
+	// Tutorial blocks log -e and --exit skips active PID marker.
+	liveSandbox, err := os.MkdirTemp("", "scli-tutorial-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(liveSandbox) })
+	_ = os.WriteFile(filepath.Join(liveSandbox, ".scli-tutorial.pid"), []byte(fmt.Sprintf("%d", os.Getpid())), 0o600)
+	aTut, outTut, _ := newCapturedApp(t, "scli log -e\nscli tutorial --exit\n")
+	if code := aTut.run([]string{"tutorial", "--basic", "--interactive"}); code != 0 {
+		t.Fatalf("tutorial interactive log-e: %d", code)
+	}
+	if !strings.Contains(outTut.String(), "log -e/--export") {
+		t.Fatalf("expected tutorial to block log -e, got:\n%s", outTut.String())
+	}
+	aExit2, _, _ := newCapturedApp(t, "")
+	if code := aExit2.run([]string{"tutorial", "--exit"}); code != 0 {
+		t.Fatalf("tutorial --exit: %d", code)
+	}
+	if _, err := os.Stat(liveSandbox); err != nil {
+		t.Fatalf("tutorial --exit deleted active PID sandbox %s: %v", liveSandbox, err)
+	}
+}
+
+func TestDeepBugsNestedSecretNuRawLogBoundaryAndTOMLQuotedKey(t *testing.T) {
+	// 1. Nested parentheses in SECRET(...) must mask the entire secret.
+	if got := maskSecretLiterals("echo SECRET(pass(1)word) end"); got != "echo SECRET(***) end" {
+		t.Fatalf("maskSecretLiterals nested = %q", got)
+	}
+	// Unclosed SECRET( must not leak trailing text.
+	if got := maskSecretLiterals("echo SECRET(leaked-tail"); got != "echo SECRET(***)" {
+		t.Fatalf("maskSecretLiterals unclosed = %q", got)
+	}
+
+	// 2. Literal SECRET(...) inside template chunk must be masked in logCmd.
+	a, _, _ := newCapturedApp(t, "")
+	_, logCmd, err := a.expandDetailed(`echo SECRET(hardcoded-pass) {msg}`, map[string]string{"msg": "hi"}, false, "bash")
+	if err != nil {
+		t.Fatalf("expandDetailed: %v", err)
+	}
+	if strings.Contains(logCmd, "hardcoded-pass") || !strings.Contains(logCmd, "SECRET(***)") {
+		t.Fatalf("template SECRET literal leaked in logCmd: %q", logCmd)
+	}
+
+	// 3. Nushell raw string r#'...'# must not flip quote context for subsequent placeholders.
+	if ctx := placeholderQuoteContext(`echo r#'it's here'# `, len(`echo r#'it's here'# `), shellNu); ctx != ctxUnquoted {
+		t.Fatalf("nu raw string quote context = %v, want ctxUnquoted", ctx)
+	}
+
+	// 4. Rotated log backups without trailing newline must not merge lines.
+	aLog, logOut, logErr := newCapturedApp(t, "")
+	pubLog := filepath.Join(filepath.Dir(aLog.publicPath()), "log.txt")
+	_ = os.WriteFile(pubLog+".2", []byte("line-one"), 0o600)
+	_ = os.WriteFile(pubLog+".1", []byte("line-two"), 0o600)
+	_ = os.WriteFile(pubLog, []byte("line-three\n"), 0o600)
+	if code := aLog.run([]string{"log"}); code != 0 {
+		t.Fatalf("log: %d %s", code, logErr.String())
+	}
+	if logOut.String() != "line-one\nline-two\nline-three\n" {
+		t.Fatalf("merged rotated log lines = %q", logOut.String())
+	}
+
+	// 5. parseTOMLLineKey must unescape escaped quotes inside double-quoted keys.
+	k, v, ok := parseTOMLLineKey(`"a\"b" = "echo hi"`)
+	if !ok || k != `a"b` || v != `"echo hi"` {
+		t.Fatalf("parseTOMLLineKey escaped = %q, %q, %v", k, v, ok)
+	}
+
+	// 6. Real Windows CMD quoting test with quotes, ampersand, and percent.
+	if runtime.GOOS == "windows" {
+		t.Setenv("SCLI_SHELL", "cmd.exe")
+		marker := filepath.Join(t.TempDir(), "deep-pwn.txt")
+		if err := os.WriteFile(a.publicPath(), []byte("say = 'echo \"{msg}\"'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code := a.run([]string{"say", `msg=a" & echo pwn > ` + marker + ` & "`}); code != 0 {
+			t.Fatalf("cmd quoted run failed: %d", code)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("CMD double-quoted injection created marker file!")
+		}
+	}
+}
+
+func TestVersionHelpTestSkipAndOverwriteMask(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+
+	// 1. version --help / -h / -V --help must display version help text.
+	for _, args := range [][]string{{"version", "--help"}, {"version", "-h"}, {"-V", "--help"}} {
+		stdout.Reset()
+		if code := a.run(args); code != 0 {
+			t.Fatalf("%v code = %d", args, code)
+		}
+		if !strings.Contains(stdout.String(), "Cú pháp: scli version") {
+			t.Fatalf("%v output = %q", args, stdout.String())
+		}
+	}
+
+	// 2. -t combined with --skip works cleanly; -s with -t or --skip and duplicate flags remain rejected.
+	if code := a.run([]string{"-g", "add", "alpha=echo a {name=world}"}); code != 0 {
+		t.Fatalf("add alpha: %d %s", code, stderr.String())
+	}
+	if code := a.run([]string{"-g", "add", "beta=echo b {*tok=hide-me-def}"}); code != 0 {
+		t.Fatalf("add beta: %d %s", code, stderr.String())
+	}
+
+	stdout.Reset()
+	if code := a.run([]string{"alpha", "-t", "--skip"}); code != 0 || !strings.Contains(stdout.String(), "echo a world") {
+		t.Fatalf("alpha -t --skip: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	if code := a.run([]string{"alpha", "-s", "--skip"}); code != 2 {
+		t.Fatalf("alpha -s --skip code = %d, want 2", code)
+	}
+	if code := a.run([]string{"alpha", "-t", "-t"}); code != 2 {
+		t.Fatalf("alpha -t -t code = %d, want 2", code)
+	}
+
+	// 3. set overwrite prompt and edit prompt mask secret defaults.
+	a.in = bufio.NewReader(strings.NewReader("n\n"))
+	stderr.Reset()
+	if code := a.run([]string{"-g", "set", "beta=echo b2 {*tok=new-hidden-val}"}); code != 0 {
+		t.Fatalf("set beta cancel: %d", code)
+	}
+	if strings.Contains(stderr.String(), "hide-me-def") || strings.Contains(stderr.String(), "new-hidden-val") {
+		t.Fatalf("set overwrite prompt leaked secret:\n%s", stderr.String())
+	}
+
+	a.in = bufio.NewReader(strings.NewReader("\n"))
+	stderr.Reset()
+	if code := a.run([]string{"-g", "edit", "beta"}); code != 2 {
+		t.Fatalf("edit beta empty code = %d, want 2", code)
+	}
+	if strings.Contains(stderr.String(), "hide-me-def") {
+		t.Fatalf("edit prompt leaked secret:\n%s", stderr.String())
+	}
+}
+
+func TestDeepBugFixesRound2(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+
+	// 1. Non-secret placeholder with SECRET(...) default must be masked in which, list --json, --help, and prompt.
+	if err := os.WriteFile(a.publicPath(), []byte(`wrap = 'echo {msg=SECRET(inline-def-999)}'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"which", "wrap"}, {"which", "--json", "wrap"}, {"list", "--json"}, {"wrap", "--help"}} {
+		stdout.Reset()
+		if code := a.run(args); code != 0 {
+			t.Fatalf("%v code = %d stderr=%q", args, code, stderr.String())
+		}
+		if strings.Contains(stdout.String(), "inline-def-999") {
+			t.Fatalf("%v leaked SECRET default:\n%s", args, stdout.String())
+		}
+	}
+	aPrompt, _, errPrompt := newCapturedApp(t, "\n")
+	execVal, logVal, err := aPrompt.expandDetailed(`echo {msg=SECRET(prompt-def-888)}`, nil, false, "bash")
+	if err != nil || execVal != "echo prompt-def-888" || logVal != "echo ***" {
+		t.Fatalf("expandDetailed = %q, %q, %v", execVal, logVal, err)
+	}
+	if strings.Contains(errPrompt.String(), "prompt-def-888") || !strings.Contains(errPrompt.String(), "SECRET(***)") {
+		t.Fatalf("prompt leaked SECRET default: %q", errPrompt.String())
+	}
+
+	// 2. Balanced paren unwrapping for STR/SECRET/NUM.
+	if val, sec, err := normalizeInputDetailed("SECRET(a) + SECRET(b)"); err != nil || sec || val != "SECRET(a) + SECRET(b)" {
+		t.Fatalf("compound SECRET unwrapped wrongly: %q, sec=%v, err=%v", val, sec, err)
+	}
+	if val, sec, err := normalizeInputDetailed("STR(a) + STR(b)"); err != nil || sec || val != "STR(a) + STR(b)" {
+		t.Fatalf("compound STR unwrapped wrongly: %q, sec=%v, err=%v", val, sec, err)
+	}
+	if val, sec, err := normalizeInputDetailed("SECRET(pass(1)word)"); err != nil || !sec || val != "pass(1)word" {
+		t.Fatalf("nested SECRET failed: %q, sec=%v, err=%v", val, sec, err)
+	}
+
+	// 3. repositoryOwnerName rejects malformed paths/queries.
+	for _, bad := range []string{"owner/", "/repo", "owner/repo?x=1", "owner/repo#frag", "../repo", "owner/.."} {
+		if _, ok := repositoryOwnerName(bad); ok {
+			t.Errorf("repositoryOwnerName(%q) should fail", bad)
+		}
+	}
+
+	// 4. log PATH=file before -e works; PATH=file without -e fails.
+	a.logRecord(scopePublic, "OK", "wrap", 0, "echo ok")
+	outPath := filepath.Join(a.cwd, "rev-export.txt")
+	if code := a.run([]string{"log", "PATH=" + outPath, "-e"}); code != 0 {
+		t.Fatalf("log PATH= -e code = %d stderr=%q", code, stderr.String())
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("exported file missing: %v", err)
+	}
+	if code := a.run([]string{"log", "PATH=" + outPath}); code != 2 {
+		t.Fatalf("log PATH= without -e code = %d, want 2", code)
+	}
+
+	// 5. formatRefreshPathCommand handles .exe/additional POSIX shells.
+	for _, sh := range []string{"zsh.exe", "sh.exe", "dash", "ash", "ksh"} {
+		if got := formatRefreshPathCommand(sh, `D:\scli`); got != `export PATH="$PATH:/d/scli"` {
+			t.Errorf("formatRefreshPathCommand(%q) = %q", sh, got)
+		}
+	}
+	if got := formatRefreshPathCommand("fish.exe", `D:\scli`); got != `set -gx PATH $PATH "/d/scli"` {
+		t.Errorf("formatRefreshPathCommand(fish.exe) = %q", got)
+	}
+
+	// 6. Inline comment preserved on escaped double-quoted TOML key.
+	escToml := "\"a\\\"b\" = \"echo hi\" # keep-note\n"
+	encoded, err := encodeDictPreservingComments([]byte(escToml), dictData{items: map[string]string{`a"b`: "echo updated"}})
+	if err != nil {
+		t.Fatalf("encodeDictPreservingComments escaped: %v", err)
+	}
+	if !strings.Contains(string(encoded), "# keep-note") {
+		t.Fatalf("inline comment lost on escaped key:\n%s", string(encoded))
+	}
+
+	// 7. Windows hidden batch launcher handles '%' in path without expansion errors.
+	if runtime.GOOS == "windows" {
+		pctDir := filepath.Join(t.TempDir(), "dir%OS%end")
+		if err := os.MkdirAll(pctDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bat := filepath.Join(pctDir, "run.bat")
+		done := filepath.Join(pctDir, "done.txt")
+		batContent := "@echo off\r\necho ok> \"" + escapeBatchPath(done) + "\"\r\n"
+		if err := os.WriteFile(bat, []byte(batContent), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := startWindowsHiddenBatch(bat); err != nil {
+			t.Fatalf("startWindowsHiddenBatch failed: %v", err)
+		}
+		// Wait briefly for detached batch to finish writing done.txt.
+		okDone := false
+		for i := 0; i < 60; i++ {
+			if _, err := os.Stat(done); err == nil {
+				okDone = true
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !okDone {
+			t.Fatalf("startWindowsHiddenBatch did not execute batch with '%%' in path: %s", bat)
 		}
 	}
 }
