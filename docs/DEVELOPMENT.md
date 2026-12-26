@@ -4,7 +4,7 @@
 
 ## Build từ source
 
-Yêu cầu Go 1.21+ (khuyến nghị Go 1.22+). File `Version` là **nguồn phiên bản duy nhất** (nhúng trực tiếp qua `//go:embed Version`).
+Yêu cầu Go 1.21+ (khuyến nghị Go 1.24+ — bắt buộc trên macOS 15+/26+ để sinh `LC_UUID` cho `dyld`; CI dùng Go `1.26.x`). File `Version` là **nguồn phiên bản duy nhất** (nhúng trực tiếp qua `//go:embed Version`).
 
 ```powershell
 # Windows (PowerShell)

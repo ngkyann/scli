@@ -560,6 +560,9 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 			}
 			if p.secret {
 				details[idx].Secret = true
+				if !details[idx].Required {
+					details[idx].Default = "***"
+				}
 			}
 			continue
 		}
@@ -746,7 +749,7 @@ func (a *app) showLog(sc scope, args []string) int {
 	}
 	if clear {
 		var clearErr error
-		withLogLock(path, func() {
+		withLogLock(path, func(bool) {
 			clearErr = os.WriteFile(path, nil, 0o600)
 			if clearErr == nil {
 				removeLogBackups(path)
@@ -977,10 +980,10 @@ func readAllLogData(path string) ([]byte, error) {
 	return out, nil
 }
 
-func withLogLock(path string, fn func()) {
+func withLogLock(path string, fn func(locked bool)) {
 	lockPath := path + ".lock"
 	const (
-		maxAttempts  = 60
+		maxAttempts  = 100
 		staleTimeout = 5 * time.Second
 	)
 	acquired := false
@@ -1002,7 +1005,7 @@ func withLogLock(path string, fn func()) {
 	if acquired {
 		defer os.Remove(lockPath)
 	}
-	fn()
+	fn(acquired)
 }
 
 func (a *app) logRecord(sc scope, status, key string, code int, command string) {
@@ -1020,8 +1023,10 @@ func (a *app) logRecord(sc scope, status, key string, code int, command string) 
 		return
 	}
 	line := fmt.Sprintf("[%s] %-5s %-8s exit=%-3d %s\n", time.Now().Format("2006-01-02 15:04:05"), status, key, code, sanitizeLogCommand(command))
-	withLogLock(path, func() {
-		rotateLogIfNeeded(path, int64(len(line)), maxLogBytes(), maxLogBackups())
+	withLogLock(path, func(locked bool) {
+		if locked {
+			rotateLogIfNeeded(path, int64(len(line)), maxLogBytes(), maxLogBackups())
+		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			fmt.Fprintf(a.err, "Cảnh báo: không ghi được log: %v\n", err)

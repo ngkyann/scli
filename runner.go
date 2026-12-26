@@ -416,13 +416,21 @@ func maskCommandSecrets(command string) string {
 	if len(ps) == 0 {
 		return maskSecretLiterals(command)
 	}
+	secretNames := map[string]bool{}
+	for _, p := range ps {
+		if p.secret {
+			secretNames[p.name] = true
+		}
+	}
 	var b strings.Builder
 	b.Grow(len(command))
 	last := 0
 	for _, p := range ps {
 		b.WriteString(maskSecretLiterals(command[last:p.start]))
-		if p.secret && p.hasDef {
-			b.WriteString(formatPlaceholderDisplay(p))
+		if (p.secret || secretNames[p.name]) && p.hasDef {
+			masked := p
+			masked.secret = p.secret || secretNames[p.name]
+			b.WriteString(formatPlaceholderDisplay(masked))
 		} else {
 			b.WriteString(maskSecretLiterals(command[p.start:p.end]))
 		}
@@ -623,7 +631,7 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 		if p.secret || secretNames[p.name] {
 			logBuf.WriteString("***")
 		} else {
-			logBuf.WriteString(formatted)
+			logBuf.WriteString(maskSecretLiterals(formatted))
 		}
 		last = p.end
 	}

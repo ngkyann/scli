@@ -1426,4 +1426,28 @@ func TestDeepBugFixesRound2(t *testing.T) {
 			t.Fatalf("startWindowsHiddenBatch did not execute batch with '%%' in path: %s", bat)
 		}
 	}
+
+	// 8. Duplicate placeholder where second occurrence adds secret flag must redact default in which --json.
+	if err := os.WriteFile(a.publicPath(), []byte(`dups = 'echo {msg=leaked-first} {*msg=bar}'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := a.run([]string{"which", "--json", "dups"}); code != 0 {
+		t.Fatalf("which --json dups: %d stderr=%q", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "leaked-first") || strings.Contains(stdout.String(), "bar") || !strings.Contains(stdout.String(), `"default": "***"`) {
+		t.Fatalf("which --json dups leaked default:\n%s", stdout.String())
+	}
+
+	// 9. Compound SECRET(...) passed at runtime on non-secret placeholder must mask inner values in logCmd.
+	execComp, logComp, err := a.expandDetailed(`echo {msg}`, map[string]string{"msg": "SECRET(alpha) + SECRET(beta)"}, false, "bash")
+	if err != nil {
+		t.Fatalf("expandDetailed compound secret: %v", err)
+	}
+	if !strings.Contains(execComp, "SECRET(alpha)") || !strings.Contains(execComp, "SECRET(beta)") {
+		t.Fatalf("execComp unexpectedly stripped compound SECRET: %q", execComp)
+	}
+	if strings.Contains(logComp, "alpha") || strings.Contains(logComp, "beta") || !strings.Contains(logComp, "SECRET(***) + SECRET(***)") {
+		t.Fatalf("logComp leaked compound SECRET: %q", logComp)
+	}
 }

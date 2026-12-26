@@ -209,7 +209,7 @@ License: MIT
 LicenseUrl: $RepoUrl/blob/main/LICENSE
 Copyright: Copyright (c) 2026 ngkyann
 ShortDescription: Shortcut CLI to turn long shell commands into short reusable aliases.
-Description: scli is a lightweight, single-binary command-line tool that turns frequently used shell commands into short shortcuts. It supports public and project-private dictionaries, required and default placeholders, typed input, structured logging, SHA256-verified self-updates, diagnostics, shell completions, and shell/editor overrides.
+Description: scli is a lightweight, single-binary command-line tool that turns frequently used shell commands into short shortcuts. It supports public and project-private dictionaries, required and default placeholders, typed input, secret redaction, structured logging, SHA256-verified self-updates, diagnostics, shell completions, an interactive sandbox tutorial, and shell/editor overrides.
 Moniker: scli
 Tags:
   - cli
@@ -236,7 +236,7 @@ License: MIT
 LicenseUrl: $RepoUrl/blob/main/LICENSE
 Copyright: Copyright (c) 2026 ngkyann
 ShortDescription: "Shortcut CLI \u2014 bi\u1ebfn l\u1ec7nh shell d\u00e0i th\u00e0nh shortcut ng\u1eafn g\u1ecdn."
-Description: "scli bi\u1ebfn c\u00e1c chu\u1ed7i l\u1ec7nh shell l\u1eb7p l\u1ea1i th\u00e0nh shortcut ng\u1eafn. H\u1ed7 tr\u1ee3 t\u1eeb \u0111i\u1ec3n public v\u00e0 private theo project, placeholder b\u1eaft bu\u1ed9c/m\u1eb7c \u0111\u1ecbnh, nh\u1eadp li\u1ec7u c\u00f3 ki\u1ec3u, log JSON, t\u1ef1 c\u1eadp nh\u1eadt c\u00f3 x\u00e1c th\u1ef1c SHA256, doctor v\u00e0 Tab completion."
+Description: "scli bi\u1ebfn c\u00e1c chu\u1ed7i l\u1ec7nh shell l\u1eb7p l\u1ea1i th\u00e0nh shortcut ng\u1eafn. H\u1ed7 tr\u1ee3 t\u1eeb \u0111i\u1ec3n public v\u00e0 private theo project, placeholder b\u1eaft bu\u1ed9c/m\u1eb7c \u0111\u1ecbnh, nh\u1eadp li\u1ec7u c\u00f3 ki\u1ec3u, che d\u1eef li\u1ec7u nh\u1ea1y c\u1ea3m, log JSON, t\u1ef1 c\u1eadp nh\u1eadt c\u00f3 x\u00e1c th\u1ef1c SHA256, doctor, tutorial sandbox v\u00e0 Tab completion."
 ReleaseNotesUrl: $ReleaseNotesUrl
 ManifestType: locale
 ManifestVersion: 1.9.0
