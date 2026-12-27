@@ -14,4 +14,11 @@ msi-metadata.json
 
 # Temp
 *.tmp
+*.bak
 .scli-update-*
+.scli-uninstall-*.bat
+*.out
+coverage.out
+*.test
+*.zip
+checksums.txt

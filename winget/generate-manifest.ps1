@@ -10,15 +10,24 @@ param(
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 
-if (-not $Version) {
-    $Version = (Get-Content -Raw (Join-Path $RepoRoot 'Version')).Trim()
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 }
-$Version = $Version.Trim().TrimStart('v')
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Invalid version '$Version'. Expected semantic version such as 0.1.6."
+
+if (-not $Version) {
+    $Version = (Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot 'Version')).Trim()
+}
+$Version = $Version.Trim().TrimStart([char]0xFEFF) -replace '^v', ''
+if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+    throw "Invalid version '$Version'. Expected semantic version such as 0.1.7 (no leading zeros)."
 }
 
 $RepoUrl = 'https://github.com/ngkyann/scli'
+if ($env:SCLI_REPOSITORY_URL) {
+    $RepoUrl = $env:SCLI_REPOSITORY_URL.Trim() -replace '/+$', '' -replace '\.git$', '' -replace '/+$', ''
+} elseif ($env:GITHUB_REPOSITORY) {
+    $RepoUrl = 'https://github.com/' + $env:GITHUB_REPOSITORY.Trim().Trim('/')
+}
 $ReleaseBaseUrl = "$RepoUrl/releases/download/v$Version"
 $ReleaseNotesUrl = "$RepoUrl/releases/tag/v$Version"
 
@@ -39,7 +48,7 @@ try {
 
     if (-not $ChecksumsFile) {
         $url = "$ReleaseBaseUrl/checksums.txt"
-        $tmpChecksums = Join-Path ([System.IO.Path]::GetTempPath()) "scli-$Version-checksums.txt"
+        $tmpChecksums = Join-Path ([System.IO.Path]::GetTempPath()) ("scli-$Version-" + [guid]::NewGuid().ToString('N').Substring(0,8) + "-checksums.txt")
         Write-Host "Downloading $url"
         Invoke-WebRequest -Uri $url -OutFile $tmpChecksums -UseBasicParsing
         $ChecksumsFile = $tmpChecksums
@@ -67,23 +76,27 @@ try {
         param([string]$FileName)
 
         $escaped = [regex]::Escape($FileName)
-        $pattern = '^\s*([0-9A-Fa-f]{64})\s+\*?' + $escaped + '\s*$'
-        $line = Get-Content -LiteralPath $ChecksumsFile | Where-Object {
+        $pattern = '^\s*([0-9A-Fa-f]{64})\s+\*?(?:\./)?' + $escaped + '\s*$'
+        $matchesLines = @(Get-Content -LiteralPath $ChecksumsFile | Where-Object {
             $_ -match $pattern
-        } | Select-Object -First 1
+        })
 
-        if (-not $line) {
+        if ($matchesLines.Count -eq 0) {
             return $null
         }
-
-        $match = [regex]::Match($line, '^\s*([0-9A-Fa-f]{64})')
-        return $match.Groups[1].Value.ToLowerInvariant()
+        $hashes = @($matchesLines | ForEach-Object {
+            [regex]::Match($_, '^\s*([0-9A-Fa-f]{64})').Groups[1].Value.ToUpperInvariant()
+        } | Select-Object -Unique)
+        if ($hashes.Count -gt 1) {
+            throw "Conflicting duplicate SHA256 entries for $FileName in $ChecksumsFile."
+        }
+        return $hashes[0]
     }
 
     if ($InstallerType -eq 'auto') {
         $hasX64Msi = [bool](Get-AssetSha256 'scli-windows-amd64.msi')
         $hasArm64Msi = [bool](Get-AssetSha256 'scli-windows-arm64.msi')
-        if ($hasX64Msi -and $hasArm64Msi -and $MsiMetadataFile -and (Test-Path -LiteralPath $MsiMetadataFile)) {
+        if ($hasX64Msi -and $hasArm64Msi) {
             $InstallerType = 'wix'
         } else {
             $InstallerType = 'portable'
@@ -93,7 +106,7 @@ try {
     if ($InstallerType -eq 'wix') {
         if (-not $MsiMetadataFile) {
             $metaUrl = "$ReleaseBaseUrl/msi-metadata.json"
-            $tmpMeta = Join-Path ([System.IO.Path]::GetTempPath()) "scli-$Version-msi-metadata.json"
+            $tmpMeta = Join-Path ([System.IO.Path]::GetTempPath()) ("scli-$Version-" + [guid]::NewGuid().ToString('N').Substring(0,8) + "-msi-metadata.json")
             Write-Host "Downloading $metaUrl"
             Invoke-WebRequest -Uri $metaUrl -OutFile $tmpMeta -UseBasicParsing
             $MsiMetadataFile = $tmpMeta
@@ -103,20 +116,36 @@ try {
             throw "msi-metadata.json not found: $MsiMetadataFile"
         }
 
-        $msiMeta = Get-Content -Raw -LiteralPath $MsiMetadataFile | ConvertFrom-Json
+        $msiMeta = Get-Content -Raw -Encoding UTF8 -LiteralPath $MsiMetadataFile | ConvertFrom-Json
+        if ([string]$msiMeta.version -ne $Version) {
+            throw "msi-metadata.json version '$($msiMeta.version)' does not match target version '$Version'."
+        }
         $X64Sha = Get-AssetSha256 'scli-windows-amd64.msi'
         $Arm64Sha = Get-AssetSha256 'scli-windows-arm64.msi'
-        if (-not $X64Sha) { $X64Sha = [string]$msiMeta.installers.x64.sha256 }
-        if (-not $Arm64Sha) { $Arm64Sha = [string]$msiMeta.installers.arm64.sha256 }
         if (-not $X64Sha -or -not $Arm64Sha) {
-            throw "Missing MSI SHA256 hashes for x64 or arm64."
+            throw "Missing MSI SHA256 entries in checksums.txt for scli-windows-amd64.msi or scli-windows-arm64.msi."
+        }
+        $X64MetaSha = ([string]$msiMeta.installers.x64.sha256).ToUpperInvariant()
+        $Arm64MetaSha = ([string]$msiMeta.installers.arm64.sha256).ToUpperInvariant()
+        if ($X64MetaSha -and $X64Sha -ne $X64MetaSha) {
+            throw "x64 MSI SHA256 mismatch between checksums.txt ($X64Sha) and msi-metadata.json ($X64MetaSha)."
+        }
+        if ($Arm64MetaSha -and $Arm64Sha -ne $Arm64MetaSha) {
+            throw "arm64 MSI SHA256 mismatch between checksums.txt ($Arm64Sha) and msi-metadata.json ($Arm64MetaSha)."
+        }
+        if ($X64Sha -notmatch '^[0-9A-F]{64}$' -or $Arm64Sha -notmatch '^[0-9A-F]{64}$') {
+            throw "Missing or invalid MSI SHA256 hashes for x64 or arm64."
         }
 
         $X64ProductCode = [string]$msiMeta.installers.x64.product_code
         $Arm64ProductCode = [string]$msiMeta.installers.arm64.product_code
         $UpgradeCode = [string]$msiMeta.upgrade_code
-        if (-not $X64ProductCode -or -not $Arm64ProductCode -or -not $UpgradeCode) {
-            throw "msi-metadata.json is missing ProductCode or UpgradeCode."
+        $guidRE = '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
+        if ($X64ProductCode -notmatch $guidRE -or $Arm64ProductCode -notmatch $guidRE -or $UpgradeCode -notmatch $guidRE) {
+            throw "msi-metadata.json is missing or has malformed ProductCode/UpgradeCode GUID."
+        }
+        if ($X64ProductCode.ToUpperInvariant() -eq $Arm64ProductCode.ToUpperInvariant()) {
+            throw "x64 and arm64 MSIs must have distinct ProductCode GUIDs."
         }
 
         $InstallerManifest = @"
@@ -242,10 +271,11 @@ ManifestType: locale
 ManifestVersion: 1.9.0
 "@
 
-    [System.IO.File]::WriteAllText((Join-Path $ManifestDir 'ngkyann.scli.yaml'), $VersionManifest, $Utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $ManifestDir 'ngkyann.scli.installer.yaml'), $InstallerManifest, $Utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $ManifestDir 'ngkyann.scli.locale.en-US.yaml'), $LocaleEnManifest, $Utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $ManifestDir 'ngkyann.scli.locale.vi-VN.yaml'), $LocaleViManifest, $Utf8NoBom)
+    $writeLF = { param($p, $content) [System.IO.File]::WriteAllText($p, (($content -replace "`r`n", "`n").TrimEnd("`n") + "`n"), $Utf8NoBom) }
+    & $writeLF (Join-Path $ManifestDir 'ngkyann.scli.yaml') $VersionManifest
+    & $writeLF (Join-Path $ManifestDir 'ngkyann.scli.installer.yaml') $InstallerManifest
+    & $writeLF (Join-Path $ManifestDir 'ngkyann.scli.locale.en-US.yaml') $LocaleEnManifest
+    & $writeLF (Join-Path $ManifestDir 'ngkyann.scli.locale.vi-VN.yaml') $LocaleViManifest
 
     Write-Host "Winget manifest created successfully for scli $Version (InstallerType=$InstallerType)"
     Write-Host $ManifestDir

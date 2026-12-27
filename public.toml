@@ -9,7 +9,7 @@ hello = 'echo "Xin chao, day la scli!"'
 check = 'go test ./...'
 
 # --- Examples ---
-# fb = 'flutter build apk --release && flutter build windows --release && flutter build web --release'
+# fb = 'flutter build apk --release && flutter build windows --release && flutter build web --release'  # CMD/Bash/PS7+
 # gc = 'git add -A && git commit -m "{msg}"'          # {msg}: commit message (bắt buộc)
 # gp = 'git push origin {branch=main}'                # {branch}: branch (mặc định: main)
-# port = '--ip {p=1180}'                              # {p}: IP (mặc định: 1180)
+# serve = 'python -m http.server {port=8080}'         # {port}: cổng HTTP (mặc định: 8080)

@@ -20,23 +20,25 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       should_release: ${{ steps.meta.outputs.should_release }}
       is_stable: ${{ steps.meta.outputs.is_stable }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve version and check release status
         id: meta
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="$(tr -d '\r\n ' < Version)"
+          VERSION="$(tr -d '\r\n[:space:]' < Version | sed '1s/^\xef\xbb\xbf//')"
           VERSION="${VERSION#v}"
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid Version '$VERSION'. Expected semantic version such as 0.1.6."
+          SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
+          if ! [[ "$VERSION" =~ $SEMVER_RE ]]; then
+            echo "Invalid Version '$VERSION'. Expected SemVer 2.0.0 such as 0.1.7 or 1.0.0-rc.1+build.1."
             exit 1
           fi
           TAG="v$VERSION"
@@ -45,8 +47,13 @@ jobs:
             exit 1
           fi
           SHOULD_RELEASE=true
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists. Skipping."
+          if RELEASE_JSON="$(gh release view "$TAG" --json isDraft 2>/dev/null)"; then
+            IS_DRAFT="$(printf '%s' "$RELEASE_JSON" | jq -r '.isDraft')"
+            if [ "$IS_DRAFT" = "true" ]; then
+              echo "::warning::Draft release $TAG already exists; skipping auto-create."
+            else
+              echo "Release $TAG already exists. Skipping."
+            fi
             SHOULD_RELEASE=false
           fi
           IS_STABLE=false
@@ -74,10 +81,11 @@ jobs:
           - os: macos-latest
             experimental: true
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     continue-on-error: ${{ matrix.experimental }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
           cache: true
@@ -114,10 +122,11 @@ jobs:
             ext: ""
             experimental: true
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     continue-on-error: ${{ matrix.experimental }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
           cache: true
@@ -143,8 +152,10 @@ jobs:
         shell: bash
         env:
           TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_EXT: ${{ matrix.ext }}
         run: |
-          for binary in dist/scli-${TARGET_GOOS}-*; do
+          for arch in amd64 arm64; do
+            binary="dist/scli-${TARGET_GOOS}-${arch}${TARGET_EXT}"
             filename="${binary##*/}"
             name="${filename%.exe}"
             stage="$(mktemp -d)"
@@ -159,39 +170,43 @@ jobs:
             (cd "$stage" && zip -q "$GITHUB_WORKSPACE/dist/${name}.zip" "$executable" public.toml)
             rm -rf "$stage"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ matrix.platform }}-${{ needs.prepare.outputs.tag }}
           path: dist/
 
   build-msi:
-    needs: [prepare, build-matrix]
-    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true' && needs.build-matrix.result == 'success'
+    needs: [prepare, test-matrix, build-matrix]
+    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true' && needs.test-matrix.result == 'success' && needs.build-matrix.result == 'success'
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-windows-${{ needs.prepare.outputs.tag }}
           path: dist
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "8.x"
       - name: Install WiX Toolset
         shell: pwsh
         run: |
           dotnet tool install --global wix --version 7.0.1
+          if ($LASTEXITCODE -ne 0) { throw "dotnet tool install wix failed with exit code $LASTEXITCODE" }
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           wix --version
+          if ($LASTEXITCODE -ne 0) { throw "wix --version failed with exit code $LASTEXITCODE" }
           wix eula accept wix7
+          if ($LASTEXITCODE -ne 0) { throw "wix eula accept failed with exit code $LASTEXITCODE" }
       - name: Build Windows MSI installers (x64 and arm64)
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           ./installer/build-msi.ps1 -Version "$env:VERSION" -Arch both -BinDir dist -OutDir dist -SkipGoBuild
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: msi-assets-${{ needs.prepare.outputs.tag }}
           path: |
@@ -201,29 +216,40 @@ jobs:
 
   release:
     needs: [prepare, test-matrix, build-matrix, build-msi]
-    if: always() && needs.prepare.outputs.should_release == 'true' && needs.test-matrix.result == 'success' && needs.build-matrix.result == 'success' && (needs.build-msi.result == 'success' || (needs.prepare.outputs.is_stable != 'true' && needs.build-msi.result == 'skipped'))
+    if: "!cancelled() && needs.prepare.outputs.should_release == 'true' && needs.test-matrix.result == 'success' && needs.build-matrix.result == 'success' && (needs.build-msi.result == 'success' || (needs.prepare.outputs.is_stable != 'true' && needs.build-msi.result == 'skipped'))"
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-linux-${{ needs.prepare.outputs.tag }}
           path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-windows-${{ needs.prepare.outputs.tag }}
           path: dist
       - name: Download optional macOS build artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        id: macos_dl
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: build-macos-${{ needs.prepare.outputs.tag }}
           path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: Report macOS artifact availability
+        id: macos_status
+        run: |
+          if ls dist/scli-darwin-* >/dev/null 2>&1; then
+            echo "included=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::macOS build artifacts were not included in this release (download outcome: ${{ steps.macos_dl.outcome }})."
+            echo "included=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.prepare.outputs.is_stable == 'true'
         with:
           name: msi-assets-${{ needs.prepare.outputs.tag }}
@@ -233,22 +259,41 @@ jobs:
       - name: Generate checksums
         run: |
           cd dist
-          sha256sum scli-* > checksums.txt
+          CHECKSUM_TARGETS=(scli-* public.toml)
+          if [ -f msi-metadata.json ]; then
+            CHECKSUM_TARGETS+=(msi-metadata.json)
+          fi
+          sha256sum "${CHECKSUM_TARGETS[@]}" > checksums.txt
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/scli-*
+            dist/public.toml
             dist/checksums.txt
+      - name: Attest MSI metadata provenance
+        if: needs.prepare.outputs.is_stable == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/msi-metadata.json
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          IS_STABLE: ${{ needs.prepare.outputs.is_stable }}
+          MACOS_INCLUDED: ${{ steps.macos_status.outputs.included }}
         run: |
+          RELEASE_ARGS=("$TAG" dist/* --title "SCLI $TAG" --generate-notes)
+          if [ "$IS_STABLE" != "true" ]; then
+            RELEASE_ARGS+=(--prerelease)
+          fi
+          if [ "$MACOS_INCLUDED" != "true" ]; then
+            RELEASE_ARGS+=(--notes "Note: macOS binaries were omitted from this build.")
+          fi
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            gh release create "$TAG" dist/* --title "SCLI $TAG" --generate-notes
+            gh release create "${RELEASE_ARGS[@]}"
           else
-            gh release create "$TAG" --target "$GITHUB_SHA" dist/* --title "SCLI $TAG" --generate-notes
+            gh release create "${RELEASE_ARGS[@]}" --target "$GITHUB_SHA"
           fi
       - name: Generate Winget manifest (WiX MSI)
         if: needs.prepare.outputs.is_stable == 'true'
@@ -261,7 +306,7 @@ jobs:
             -InstallerType wix `
             -ChecksumsFile dist/checksums.txt `
             -MsiMetadataFile dist/msi-metadata.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.prepare.outputs.is_stable == 'true'
         with:
           name: winget-manifests-${{ needs.prepare.outputs.tag }}
@@ -271,9 +316,10 @@ jobs:
     needs: [prepare, release]
     if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true'
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: winget-manifests-${{ needs.prepare.outputs.tag }}
           path: winget/manifests/n/ngkyann/scli/${{ needs.prepare.outputs.version }}
@@ -306,8 +352,22 @@ jobs:
             Write-Host "::notice::WINGET_TOKEN secret is not configured. Manifest artifact validated and ready for manual submission."
             exit 0
           }
+          $wcVersion = 'v1.28.1.0'
+          $wcExpectedSha = '63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413'
+          $wcUrl = "https://github.com/microsoft/winget-create/releases/download/$wcVersion/wingetcreate.exe"
           $wcPath = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
-          Invoke-WebRequest -Uri 'https://aka.ms/wingetcreate/latest' -OutFile $wcPath -UseBasicParsing
+          Invoke-WebRequest -Uri $wcUrl -OutFile $wcPath -UseBasicParsing
+          $wcActualSha = (Get-FileHash -LiteralPath $wcPath -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($wcActualSha -ne $wcExpectedSha) {
+            Remove-Item -LiteralPath $wcPath -Force -ErrorAction SilentlyContinue
+            throw "wingetcreate.exe SHA256 mismatch: expected $wcExpectedSha, got $wcActualSha"
+          }
+          $sig = Get-AuthenticodeSignature -LiteralPath $wcPath
+          $subj = [string]$sig.SignerCertificate.Subject
+          if ($sig.Status -ne 'Valid' -or ($subj -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)' -and $subj -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)')) {
+            Remove-Item -LiteralPath $wcPath -Force -ErrorAction SilentlyContinue
+            throw "wingetcreate.exe Authenticode signature verification failed: $($sig.Status) ($subj)"
+          }
           $dir = "winget/manifests/n/ngkyann/scli/$env:VERSION"
           $prTitle = "New version: ngkyann.scli version $env:VERSION"
           try {
@@ -323,9 +383,16 @@ jobs:
           } catch {
             if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 404) {
               $prTitle = "New package: ngkyann.scli version $env:VERSION"
+            } else {
+              Write-Host "::warning::Could not check winget-pkgs package existence: $($_.Exception.Message)"
             }
           }
-          & $wcPath submit --no-open --prtitle $prTitle --token $env:WINGET_TOKEN $dir
-          if ($LASTEXITCODE -ne 0) {
-            throw "wingetcreate submit failed with exit code $LASTEXITCODE"
+          $env:WINGET_CREATE_GITHUB_TOKEN = $env:WINGET_TOKEN
+          try {
+            & $wcPath submit --no-open --prtitle $prTitle $dir
+            if ($LASTEXITCODE -ne 0) {
+              throw "wingetcreate submit failed with exit code $LASTEXITCODE"
+            }
+          } finally {
+            Remove-Item Env:WINGET_CREATE_GITHUB_TOKEN -ErrorAction SilentlyContinue
           }

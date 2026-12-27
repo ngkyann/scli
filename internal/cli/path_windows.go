@@ -87,11 +87,22 @@ func readWindowsUserPath() (raw string, valType uint32, err error) {
 		}
 		return "", valType, nil
 	}
-	// Allocate slightly larger buffer in case value grew between calls.
 	for attempt := 0; attempt < 3; attempt++ {
+		if dataLen == 0 {
+			if valType != 0 && valType != regSZ && valType != regExpandSZ {
+				return "", valType, fmt.Errorf("kiểu giá trị Registry Path không được hỗ trợ (%d)", valType)
+			}
+			if valType == 0 {
+				valType = regExpandSZ
+			}
+			return "", valType, nil
+		}
 		buf := make([]byte, dataLen)
 		r, _, _ = procRegQueryValueExW.Call(uintptr(hKey), uintptr(unsafe.Pointer(valueName)), 0, uintptr(unsafe.Pointer(&valType)), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&dataLen)))
 		if r == 0 {
+			if valType != regSZ && valType != regExpandSZ {
+				return "", valType, fmt.Errorf("kiểu giá trị Registry Path không được hỗ trợ (%d)", valType)
+			}
 			u16 := make([]uint16, dataLen/2)
 			for i := range u16 {
 				u16[i] = uint16(buf[2*i]) | uint16(buf[2*i+1])<<8
@@ -140,13 +151,13 @@ func writeWindowsUserPath(raw string, valType uint32) error {
 	return nil
 }
 
-func broadcastEnvironmentChange() {
+func broadcastEnvironmentChange() bool {
 	envPtr, err := syscall.UTF16PtrFromString("Environment")
 	if err != nil {
-		return
+		return false
 	}
 	var result uintptr
-	_, _, _ = procSendMessageTimeoutW.Call(
+	r, _, _ := procSendMessageTimeoutW.Call(
 		hwndBroadcast,
 		wmSettingChange,
 		0,
@@ -155,6 +166,7 @@ func broadcastEnvironmentChange() {
 		envBroadcastMS,
 		uintptr(unsafe.Pointer(&result)),
 	)
+	return r != 0
 }
 
 func isDirInWindowsUserPath(directory string) bool {
@@ -172,7 +184,13 @@ func (a *app) updateWindowsUserPath(directory string, remove bool) error {
 }
 
 func (a *app) updateWindowsUserPathDetailed(directory string, remove bool) (pathUpdateResult, error) {
+	if strings.TrimSpace(directory) == "" {
+		return pathUpdateResult{}, errors.New("thư mục PATH không được rỗng")
+	}
 	dir := filepath.Clean(directory)
+	if dir == "." || !filepath.IsAbs(dir) {
+		return pathUpdateResult{}, fmt.Errorf("thư mục PATH phải là đường dẫn tuyệt đối: %q", directory)
+	}
 	raw, valType, err := readWindowsUserPath()
 	if err != nil {
 		return pathUpdateResult{}, fmt.Errorf("không đọc được HKCU\\Environment\\Path: %w", err)
@@ -203,10 +221,10 @@ func (a *app) updateWindowsUserPathDetailed(directory string, remove bool) (path
 		return pathUpdateResult{}, errors.New("xác minh thất bại: thư mục vẫn còn trong HKCU\\Environment\\Path")
 	}
 
-	broadcastEnvironmentChange()
+	broadcasted := broadcastEnvironmentChange()
 	return pathUpdateResult{
 		AlreadyPresent: alreadyPresent,
 		Changed:        changed,
-		Broadcasted:    true,
+		Broadcasted:    broadcasted,
 	}, nil
 }

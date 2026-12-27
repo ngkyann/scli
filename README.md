@@ -7,7 +7,7 @@ SCLI là công cụ CLI gọn nhẹ (một binary duy nhất) giúp biến các 
 [![Release](https://img.shields.io/github/v/release/ngkyann/scli)](https://github.com/ngkyann/scli/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[Releases](https://github.com/ngkyann/scli/releases) · [Danh sách lệnh](docs/COMMAND_LISTS.md) · [Cấu hình](docs/CONFIGURATION.md) · [Phát triển & Release](docs/DEVELOPMENT.md) · [AI Spec](README_FOR_AI.json) · [Báo lỗi](https://github.com/ngkyann/scli/issues)
+[Releases](https://github.com/ngkyann/scli/releases) · [Danh sách lệnh](docs/COMMAND_LISTS.md) · [Cấu hình](docs/CONFIGURATION.md) · [Phát triển & Release](docs/DEVELOPMENT.md) · [QA](docs/MANUAL_QA_REPORT.md) · [Agent Benchmark](docs/AGENT_BENCHMARK.md) · [AI Spec](README_FOR_AI.json) · [Báo lỗi](https://github.com/ngkyann/scli/issues)
 
 ---
 
@@ -53,7 +53,7 @@ scli hello
 scli add gs='git status'
 scli gs
 
-# Shortcut có tham số bắt buộc & mặc định
+# Shortcut có tham số bắt buộc & mặc định (dùng `&&` cho Bash/CMD/PS7+)
 scli add gc='git add -A && git commit -m "{msg}"'
 scli gc msg="fix bug"
 
@@ -83,7 +83,7 @@ scli tutorial --exit     # Dọn sạch sandbox cũ nếu còn sót
 
 - **WinGet:** `winget uninstall ngkyann.scli`
 - **MSI:** gỡ trong *Settings → Apps → Installed apps → SCLI* (giữ nguyên `public.toml`).
-- **Portable / ZIP:** `scli uninstall` (thêm `-y` để bỏ xác nhận, `-a` để xóa luôn cả `.scli/` private).
+- **Portable / ZIP:** `scli uninstall` (thêm `-y` để bỏ xác nhận, `-a` để xóa thêm thư mục `.scli/` gần nhất tìm thấy từ thư mục hiện tại ngược lên cha và cạnh binary).
 
 ---
 
@@ -94,6 +94,9 @@ scli tutorial --exit     # Dọn sạch sandbox cũ nếu còn sót
 | [docs/COMMAND_LISTS.md](docs/COMMAND_LISTS.md) | Cú pháp, phạm vi, bảng đầy đủ lệnh, placeholder (data/raw/secret), flag chạy thử & exit code |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Public/Private, bảo mật secret, ma trận tương thích shell, biến môi trường, log & Tab completion |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Build từ source, WiX v7 MSI, fuzz testing, CI/CD, Build Provenance, WinGet & cấu trúc repo |
+| [docs/IMPROVEMENT_REPORT.md](docs/IMPROVEMENT_REPORT.md) | Lịch sử cải tiến qua các phiên bản (tới `0.1.7`) |
+| [docs/MANUAL_QA_REPORT.md](docs/MANUAL_QA_REPORT.md) | Báo cáo QA cô lập, bảo mật injection, hiệu năng, scale `2.000` shortcut & concurrency |
+| [docs/AGENT_BENCHMARK.md](docs/AGENT_BENCHMARK.md) | Bài toán tính toán token CLI cho AI agent (có vs không có `scli`), điểm hòa vốn & hiệu quả tích lũy |
 | [README_FOR_AI.json](README_FOR_AI.json) | Đặc tả JSON tối ưu token dành cho AI agent (cú pháp, quy tắc, schema, bẫy thường gặp) |
 
 ---

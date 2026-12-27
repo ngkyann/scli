@@ -43,7 +43,10 @@ func supportsColor(w io.Writer) bool {
 		return false
 	}
 	if runtime.GOOS == "windows" {
-		if os.Getenv("FORCE_COLOR") != "" {
+		if fc := strings.TrimSpace(os.Getenv("FORCE_COLOR")); fc != "" {
+			if fc == "0" || strings.EqualFold(fc, "false") {
+				return false
+			}
 			return true
 		}
 		return os.Getenv("WT_SESSION") != "" ||
@@ -79,14 +82,23 @@ func maxKeyLen(keys []string) int {
 	return width
 }
 
-func levenshtein(a, b string) int {
-	ra := []rune(strings.ToLower(a))
-	rb := []rune(strings.ToLower(b))
+func levenshteinRunes(ra, rb []rune, maxDist int) int {
 	if len(ra) == 0 {
 		return len(rb)
 	}
 	if len(rb) == 0 {
 		return len(ra)
+	}
+	diff := len(ra) - len(rb)
+	if diff < 0 {
+		diff = -diff
+	}
+	if maxDist >= 0 && diff > maxDist {
+		return maxDist + 1
+	}
+	// Keep DP row sized to the shorter slice.
+	if len(rb) > len(ra) {
+		ra, rb = rb, ra
 	}
 	prev := make([]int, len(rb)+1)
 	cur := make([]int, len(rb)+1)
@@ -95,6 +107,7 @@ func levenshtein(a, b string) int {
 	}
 	for i := 1; i <= len(ra); i++ {
 		cur[0] = i
+		rowMin := cur[0]
 		for j := 1; j <= len(rb); j++ {
 			cost := 0
 			if ra[i-1] != rb[j-1] {
@@ -111,6 +124,12 @@ func levenshtein(a, b string) int {
 				m = sub
 			}
 			cur[j] = m
+			if m < rowMin {
+				rowMin = m
+			}
+		}
+		if maxDist >= 0 && rowMin > maxDist {
+			return maxDist + 1
 		}
 		prev, cur = cur, prev
 	}
@@ -126,8 +145,9 @@ func suggestSimilar(target string, candidates []string, maxResults int) []string
 	if target == "" || len(candidates) == 0 || maxResults <= 0 {
 		return nil
 	}
+	targetRunes := []rune(strings.ToLower(target))
 	threshold := 2
-	targetLen := len([]rune(target))
+	targetLen := len(targetRunes)
 	if targetLen <= 2 {
 		threshold = 1
 	} else if targetLen >= 6 {
@@ -140,7 +160,7 @@ func suggestSimilar(target string, candidates []string, maxResults int) []string
 			continue
 		}
 		seen[c] = true
-		d := levenshtein(target, c)
+		d := levenshteinRunes(targetRunes, []rune(strings.ToLower(c)), threshold)
 		if d <= threshold {
 			matches = append(matches, scoredCandidate{name: c, dist: d})
 		}
@@ -161,13 +181,17 @@ func suggestSimilar(target string, candidates []string, maxResults int) []string
 	return result
 }
 
+func sanitizeTerminalText(s string) string {
+	return sanitizeLogCommand(s)
+}
+
 func formatSuggestions(suggestions []string) string {
 	if len(suggestions) == 0 {
 		return ""
 	}
 	quoted := make([]string, len(suggestions))
 	for i, s := range suggestions {
-		quoted[i] = `"` + s + `"`
+		quoted[i] = `"` + sanitizeTerminalText(s) + `"`
 	}
 	return "Có phải ý bạn: " + strings.Join(quoted, ", ") + "?"
 }

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Install fish shell (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fish
+      - name: Verify Go modules
+        run: go mod verify
+      - name: Run go vet
+        run: go vet ./...
+      - name: Run tests (Linux with -race)
+        if: runner.os == 'Linux'
+        run: go test -race -v ./...
+      - name: Run tests (Windows)
+        if: runner.os == 'Windows'
+        run: go test -v ./...
+      - name: Fuzz smoke tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          go test -run=^$ -fuzz=FuzzParsePlaceholders -fuzztime=5s ./internal/cli
+          go test -run=^$ -fuzz=FuzzValidatePlaceholders -fuzztime=5s ./internal/cli
+          go test -run=^$ -fuzz=FuzzExpandDetailed -fuzztime=5s ./internal/cli
+          go test -run=^$ -fuzz=FuzzLoadDictContent -fuzztime=5s ./internal/cli

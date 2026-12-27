@@ -3,18 +3,51 @@ set -eu
 cd "$(dirname "$0")/.."
 
 APP_NAME=scli
-VERSION=$(tr -d '\r\n' < Version)
-[ -n "${SCLI_VERSION:-}" ] && VERSION="$SCLI_VERSION"
-[ -n "${VERSION_OVERRIDE:-}" ] && [ -z "${SCLI_VERSION:-}" ] && VERSION="$VERSION_OVERRIDE"
+USER_VERSION="${VERSION:-}"
+if [ -n "${SCLI_VERSION:-}" ]; then
+  VERSION="$SCLI_VERSION"
+elif [ -n "$USER_VERSION" ]; then
+  VERSION="$USER_VERSION"
+elif [ -n "${VERSION_OVERRIDE:-}" ]; then
+  VERSION="$VERSION_OVERRIDE"
+else
+  VERSION=$(tr -d '\r\n[:space:]' < Version | sed '1s/^\xef\xbb\xbf//')
+fi
+VERSION=$(printf '%s' "$VERSION" | tr -d '\r\n[:space:]' | sed '1s/^\xef\xbb\xbf//; s/^[vV]//')
+case "$VERSION" in
+  ''|*[[:space:]\"\']*)
+    echo "Invalid version '$VERSION'." >&2
+    exit 1
+    ;;
+esac
+
+if ! printf '%s' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'; then
+  echo "Invalid version '$VERSION' (expected SemVer 2.0.0)." >&2
+  exit 1
+fi
 
 REPOSITORY=${SCLI_REPOSITORY_URL:-${SCLI_REPOSITORY:-$(git remote get-url origin 2>/dev/null || true)}}
 if [ -n "$REPOSITORY" ]; then
-  REPOSITORY=$(printf '%s' "$REPOSITORY" | sed -E 's#^git@github\.com:#https://github\.com/#; s#^http://github\.com/#https://github\.com/#; s#\.git$##; s#/$##')
+  REPOSITORY=$(printf '%s' "$REPOSITORY" | tr -d '\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s#/*$##; s#\.git$##; s#/*$##')
+  case "$REPOSITORY" in
+    [Gg][Ii][Tt]@[Gg][Ii][Tt][Hh][Uu][Bb].[Cc][Oo][Mm]:*)
+      REPOSITORY="https://github.com/${REPOSITORY#*:}"
+      ;;
+    [Hh][Tt][Tt][Pp]://[Gg][Ii][Tt][Hh][Uu][Bb].[Cc][Oo][Mm]/*)
+      REPOSITORY="https://github.com/${REPOSITORY#[Hh][Tt][Tt][Pp]://[Gg][Ii][Tt][Hh][Uu][Bb].[Cc][Oo][Mm]/}"
+      ;;
+  esac
 else
   REPOSITORY="https://github.com/ngkyann/scli"
 fi
+case "$REPOSITORY" in
+  *[[:space:]\"\']*)
+    echo "Invalid repository URL '$REPOSITORY'." >&2
+    exit 1
+    ;;
+esac
 
-go mod tidy
+go mod verify
 go test ./...
 
 mkdir -p dist

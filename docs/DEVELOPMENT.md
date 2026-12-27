@@ -1,10 +1,10 @@
 # Phát triển, Build & Phát hành
 
-← Quay lại [README.md](../README.md) · Xem thêm [COMMAND_LISTS.md](COMMAND_LISTS.md)
+← Quay lại [README.md](../README.md) · Xem thêm [COMMAND_LISTS.md](COMMAND_LISTS.md) · [IMPROVEMENT_REPORT.md](IMPROVEMENT_REPORT.md) · [MANUAL_QA_REPORT.md](MANUAL_QA_REPORT.md) · [AGENT_BENCHMARK.md](AGENT_BENCHMARK.md)
 
 ## Build từ source
 
-Yêu cầu Go 1.21+ (khuyến nghị Go 1.24+ — bắt buộc trên macOS 15+/26+ để sinh `LC_UUID` cho `dyld`; CI dùng Go `1.26.x`). File `Version` là **nguồn phiên bản duy nhất** (nhúng trực tiếp qua `//go:embed Version`).
+Yêu cầu Go 1.24+ (bắt buộc trên macOS 15+/26+ để sinh `LC_UUID` cho `dyld`; `go.mod` hiện đặt `go 1.24`, CI dùng Go `1.26.x`). File `Version` được nhúng trực tiếp qua `//go:embed Version`; đồng thời cần giữ hằng `defaultVersion` trong `internal/cli/app.go` khớp với `Version` (được kiểm tra bởi `TestAppVersionMatchesVersionFile`).
 
 ```powershell
 # Windows (PowerShell)
@@ -47,20 +47,26 @@ wix eula accept wix7
 Chỉ cần cập nhật file **`Version`** (và đồng bộ `defaultVersion` trong `internal/cli/app.go` để pass `TestAppVersionMatchesVersionFile`) rồi push lên nhánh `main`:
 
 ```sh
-echo 0.1.7 > Version
+# POSIX (Bash/Zsh/sh)
+printf '0.1.8\n' > Version
 git add Version internal/cli/app.go
-git commit -m "chore: release 0.1.7"
+git commit -m "chore: release 0.1.8"
 git push origin main
 ```
 
-Workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) pin toàn bộ action theo commit SHA và tách riêng **Test** với **Build** (cũng hỗ trợ push tag `v*` thủ công và `workflow_dispatch`):
+```powershell
+# Windows PowerShell 5.1 (tránh `>` vì tạo UTF-16LE BOM!)
+[System.IO.File]::WriteAllText('Version', "0.1.8`n", [System.Text.UTF8Encoding]::new($false))
+```
 
-1. **`prepare`** — đọc `Version`, kiểm tra SemVer, bỏ qua nếu release đã tồn tại.
+Workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) pin toàn bộ action theo commit SHA và tách riêng **Test** với **Build** (cũng hỗ trợ push tag `v*` thủ công và `workflow_dispatch`); các push/PR code thường chạy qua [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`go mod verify`, `go vet`, `go test -race` và fuzz smoke 5 s trên Linux, `go test` trên Windows):
+
+1. **`prepare`** — đọc `Version`, kiểm tra SemVer (chặn draft release tồn tại), bỏ qua nếu release đã có.
 2. **`test-matrix`** — chạy `go mod verify`, `go vet` và `go test -v ./...` trên `ubuntu-latest` (bắt buộc, kèm `fish`), `windows-latest` (bắt buộc) và `macos-latest` (**tùy chọn** — `continue-on-error: true`).
-3. **`build-matrix`** — tách riêng từng nền tảng (`linux`, `windows`, `macos`), build song song `amd64`/`arm64` và gói `.zip` (`linux` và `windows` bắt buộc, `macos` **tùy chọn** để không chặn release khi runner macOS gặp sự cố).
-4. **`build-msi`** — tải artifact `windows`, build MSI `x64`/`arm64` bằng WiX v7 trên `windows-latest` và xuất `msi-metadata.json`.
-5. **`release`** — gộp artifact `linux`, `windows`, `msi` (và `macos` nếu có), chép `public.toml`, tạo `checksums.txt`, đính kèm **Build Provenance attestation** (`actions/attest-build-provenance`), tạo tag `v<VERSION>`, publish GitHub Release và sinh 4 file manifest WinGet (`InstallerType: wix`, `Scope: user`, `en-US` + `vi-VN`).
-6. **`winget-submit`** — validate manifest bằng `winget validate`; nếu có secret `WINGET_TOKEN` (classic PAT quyền `public_repo`) sẽ tự mở PR lên `microsoft/winget-pkgs` (tự chọn tiêu đề `New package` hoặc `New version`).
+3. **`build-matrix`** — chạy song song 3 nền tảng (`linux`, `windows`, `macos`), mỗi nền tảng build `amd64` rồi `arm64` và gói `.zip` (`linux` và `windows` bắt buộc, `macos` **tùy chọn**).
+4. **`build-msi`** — chỉ chạy khi `is_stable == 'true'` (`X.Y.Z`) và cả `test-matrix`/`build-matrix` thành công; tải artifact `windows`, build MSI `x64`/`arm64` bằng WiX v7 trên `windows-latest` và xuất `msi-metadata.json`.
+5. **`release`** — gộp artifact `linux`, `windows`, `msi` (nếu stable) và `macos` (nếu có, ghi cảnh báo nếu thiếu), chép `public.toml`, tạo `checksums.txt` (gồm `scli-*`, `public.toml`, `msi-metadata.json`), đính kèm **Build Provenance attestation** (`actions/attest-build-provenance`, gồm cả bước riêng cho `dist/msi-metadata.json` khi stable), tạo tag `v<VERSION>`, publish GitHub Release (gắn `--prerelease` nếu không stable) và sinh 4 file manifest WinGet (khi stable).
+6. **`winget-submit`** — chỉ chạy khi `is_stable == 'true'`; validate manifest bằng `winget validate`; nếu có secret `WINGET_TOKEN` (classic PAT quyền `public_repo`) sẽ tải `wingetcreate.exe` **bản cố định `v1.28.1.0`** (kiểm tra SHA256 + Authenticode chữ ký Microsoft) và mở PR lên `microsoft/winget-pkgs`.
 
 Xác minh nguồn gốc build (Build Provenance):
 
@@ -80,9 +86,10 @@ Thao tác WinGet thủ công:
 
 ```text
 scli/
-├── main.go              # Root entrypoint tối giản, đọc CLI từ internal/cli và //go:embed Version
+├── main.go              # Root entrypoint tối giản (appVersion/appRepository), //go:embed Version
+├── go.mod / go.sum      # Go 1.24+, phụ thuộc duy nhất BurntSushi/toml v1.4.0
 ├── internal/cli/
-│   ├── app.go               # Điều phối lệnh, help, cờ toàn cục, appVersion/appRepository
+│   ├── app.go               # Điều phối lệnh, help, cờ toàn cục, defaultVersion/defaultRepository
 │   ├── dict.go              # Đọc/ghi TOML nguyên tử, bảo toàn comment, [_no_log], validate key
 │   ├── commands.go          # add, set, edit, rename, remove, list, which, log (+ rotation/lock)
 │   ├── runner.go            # Tra cứu, placeholder (data/raw/secret), quoting (POSIX/Fish/PS/CMD/Nu)
@@ -113,13 +120,17 @@ scli/
 │   ├── build-windows.bat
 │   └── build.sh
 ├── docs/
+│   ├── AGENT_BENCHMARK.md
 │   ├── COMMAND_LISTS.md
 │   ├── CONFIGURATION.md
 │   ├── DEVELOPMENT.md
 │   ├── IMPROVEMENT_REPORT.md
 │   └── MANUAL_QA_REPORT.md
-├── .github/workflows/release.yml
+├── .github/workflows/
+│   ├── ci.yml
+│   └── release.yml
 ├── .gitattributes
+├── .gitignore
 ├── Version
 ├── public.toml
 ├── LICENSE

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,8 @@ const (
 	th32csSnapProcess         = 0x00000002
 	processQueryLimitedInfo   = 0x1000
 	maxProcessParentWalkDepth = 16
+	stillActiveExitCode       = 259
+	errInsufficientBuffer     = syscall.Errno(122)
 )
 
 var (
@@ -24,6 +27,7 @@ var (
 	procProcess32FirstW          = modKernel32.NewProc("Process32FirstW")
 	procProcess32NextW           = modKernel32.NewProc("Process32NextW")
 	procOpenProcess              = modKernel32.NewProc("OpenProcess")
+	procGetExitCodeProcess       = modKernel32.NewProc("GetExitCodeProcess")
 	procQueryFullProcessImageW   = modKernel32.NewProc("QueryFullProcessImageNameW")
 )
 
@@ -81,13 +85,20 @@ func queryProcessImagePath(pid uint32) string {
 	}
 	defer syscall.CloseHandle(syscall.Handle(h))
 
-	buf := make([]uint16, 1024)
-	size := uint32(len(buf))
-	r, _, _ := procQueryFullProcessImageW.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
-	if r == 0 {
-		return ""
+	bufSize := uint32(1024)
+	for attempt := 0; attempt < 4; attempt++ {
+		buf := make([]uint16, bufSize)
+		size := bufSize
+		r, _, callErr := procQueryFullProcessImageW.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+		if r != 0 {
+			return syscall.UTF16ToString(buf[:size])
+		}
+		if callErr != errInsufficientBuffer {
+			return ""
+		}
+		bufSize *= 2
 	}
-	return syscall.UTF16ToString(buf[:size])
+	return ""
 }
 
 func detectParentShell() (string, []string, bool) {
@@ -152,34 +163,51 @@ func buildShellExecCommand(shell string, args []string, command string) (*exec.C
 		}
 		return cmd, nil
 	}
-	return exec.Command(shell, append(args, command)...), nil
+	cmdArgs := make([]string, len(args)+1)
+	copy(cmdArgs, args)
+	cmdArgs[len(args)] = command
+	return exec.Command(shell, cmdArgs...), nil
 }
 
 func isWindowsPIDAlive(pid int) bool {
-	if pid <= 0 {
+	if pid <= 0 || uint64(pid) > math.MaxUint32 {
 		return false
 	}
-	procs, ok := snapshotProcesses()
-	if !ok {
+	h, _, _ := procOpenProcess.Call(processQueryLimitedInfo, 0, uintptr(uint32(pid)))
+	if h == 0 {
 		return false
 	}
-	info, exists := procs[uint32(pid)]
-	if !exists {
+	defer syscall.CloseHandle(syscall.Handle(h))
+	var exitCode uint32
+	r, _, _ := procGetExitCodeProcess.Call(h, uintptr(unsafe.Pointer(&exitCode)))
+	if r == 0 || exitCode != stillActiveExitCode {
 		return false
 	}
-	name := strings.ToLower(info.exeName)
-	return strings.Contains(name, "scli")
+	img := strings.ToLower(pathBaseAnySlash(queryProcessImagePath(uint32(pid))))
+	return img == "scli.exe" || img == "scli" || strings.HasPrefix(img, "scli-")
 }
 
 func startWindowsHiddenBatch(batPath string) error {
+	return startWindowsHiddenBatchWithEnv(batPath, nil)
+}
+
+func startWindowsHiddenBatchWithEnv(batPath string, extraEnv map[string]string) error {
 	if err := validateBatchPath(batPath); err != nil {
 		return err
 	}
-	cmd := exec.Command("cmd.exe")
-	cmd.Env = append(os.Environ(), "SCLI_BAT_PATH="+batPath)
+	cmdExe := strings.TrimSpace(os.Getenv("ComSpec"))
+	if cmdExe == "" {
+		cmdExe = "cmd.exe"
+	}
+	cmd := exec.Command(cmdExe)
+	env := append(os.Environ(), "SCLI_BAT_PATH="+batPath)
+	for k, v := range extraEnv {
+		env = append(env, k+"="+v)
+	}
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
-		CmdLine:       `cmd.exe /d /v:off /c "%SCLI_BAT_PATH%"`,
+		CmdLine:       syscall.EscapeArg(cmdExe) + ` /d /s /v:off /c ""%SCLI_BAT_PATH%""`,
 	}
 	return cmd.Start()
 }

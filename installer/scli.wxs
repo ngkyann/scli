@@ -15,7 +15,7 @@
         Manufacturer="ngkyann" />
 
     <MajorUpgrade
-        AllowSameVersionUpgrades="no"
+        AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
 
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
@@ -24,6 +24,12 @@
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/ngkyann/scli" />
     <Property Id="ARPURLUPDATEINFO" Value="https://github.com/ngkyann/scli/releases" />
 
+    <Property Id="EXISTING_PUBLIC_TOML">
+      <DirectorySearch Id="SearchInstallDir" Path="[LocalAppDataFolder]Programs\scli" Depth="0">
+        <FileSearch Id="SearchPublicToml" Name="public.toml" />
+      </DirectorySearch>
+    </Property>
+
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ScliProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="scli" />
@@ -31,7 +37,7 @@
     </StandardDirectory>
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
-      <Component Id="ScliExecutable" Guid="D1DF19B1-47E9-4CEA-8731-25FAA9E28C3E">
+      <Component Id="ScliExecutable" Guid="*">
         <File Id="ScliExe" Source="$(ExePath)" Name="scli.exe" />
         <RegistryValue
             Root="HKCU"
@@ -44,8 +50,8 @@
         <RemoveFolder Id="RemoveScliProgramsFolder" Directory="ScliProgramsFolder" On="uninstall" />
       </Component>
 
-      <!-- Preserve user-edited public.toml across upgrades and uninstalls. -->
-      <Component Id="PublicConfig" Guid="A1B7F865-CCB2-4633-A198-A70BE8C38397" NeverOverwrite="yes" Permanent="yes">
+      <!-- Preserve user-edited public.toml from prior portable installs, upgrades, and uninstalls. -->
+      <Component Id="PublicConfig" Guid="*" NeverOverwrite="yes" Permanent="yes" Condition="NOT EXISTING_PUBLIC_TOML">
         <File Id="PublicToml" Source="$(PublicTomlPath)" Name="public.toml" />
         <RegistryValue
             Root="HKCU"
@@ -56,7 +62,7 @@
             KeyPath="yes" />
       </Component>
 
-      <Component Id="LicenseFile" Guid="E4C2C462-28FF-4B0F-B4AF-7E0ABB5F9FC3">
+      <Component Id="LicenseFile" Guid="*">
         <File Id="LicenseTxt" Source="$(LicensePath)" Name="LICENSE.txt" />
         <RegistryValue
             Root="HKCU"
@@ -67,7 +73,7 @@
             KeyPath="yes" />
       </Component>
 
-      <Component Id="UserPathEnv" Guid="4A629C23-B846-499F-8F76-D26629176E1A">
+      <Component Id="UserPathEnv" Guid="*">
         <Environment
             Id="ScliUserPath"
             Name="PATH"

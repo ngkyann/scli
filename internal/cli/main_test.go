@@ -63,7 +63,7 @@ func TestPlaceholdersAndExpansion(t *testing.T) {
 		t.Fatalf("expand = %q, want %q", expanded, want)
 	}
 
-	expanded, err = a.expand(command, nil, true)
+	_, err = a.expand(command, nil, true)
 	if err == nil {
 		t.Fatal("--skip should fail for required placeholder")
 	}
@@ -143,11 +143,14 @@ shared = 'echo {value=world}'`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := a.run([]string{"-p", "hello", "-s"}); code != 0 {
-		t.Fatalf("private show: %d", code)
+	stdout := a.out.(*bytes.Buffer)
+	stdout.Reset()
+	if code := a.run([]string{"-p", "hello", "-s"}); code != 0 || strings.TrimSpace(stdout.String()) != "echo private" {
+		t.Fatalf("private show: code=%d out=%q", code, stdout.String())
 	}
-	if code := a.run([]string{"hello", "-t"}); code != 0 {
-		t.Fatalf("default test flag: %d", code)
+	stdout.Reset()
+	if code := a.run([]string{"hello", "-t"}); code != 0 || strings.TrimSpace(stdout.String()) != "echo private" {
+		t.Fatalf("default test flag: code=%d out=%q", code, stdout.String())
 	}
 	if code := a.run([]string{"-g", "missing"}); code != 2 {
 		t.Fatalf("missing public key code = %d, want 2", code)
@@ -184,16 +187,35 @@ func TestManagementCommands(t *testing.T) {
 	if code := a.run([]string{"-g", "remove", "fb"}); code != 0 {
 		t.Fatalf("remove public: %d", code)
 	}
+	after, err := a.loadDict(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := after["fb"]; exists {
+		t.Fatalf("fb was not removed from public.toml")
+	}
 }
 
 func TestLogClearLimitAndExport(t *testing.T) {
 	a := newTestApp(t)
+	stdout := a.out.(*bytes.Buffer)
 	path := filepath.Join(filepath.Dir(a.publicPath()), "log.txt")
 	if err := os.WriteFile(path, []byte("one\ntwo\nthree\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if code := a.run([]string{"log", "-n", "2"}); code != 0 {
 		t.Fatalf("log limit: %d", code)
+	}
+	if stdout.String() != "two\nthree\n" {
+		t.Fatalf("log -n 2 = %q, want two\\nthree\\n", stdout.String())
+	}
+	exportFile := filepath.Join(a.cwd, "exported.log")
+	if code := a.run([]string{"-g", "log", "-e", "-o", exportFile}); code != 0 {
+		t.Fatalf("log export: %d", code)
+	}
+	expData, err := os.ReadFile(exportFile)
+	if err != nil || string(expData) != "one\ntwo\nthree\n" {
+		t.Fatalf("exported log = %q, err=%v", string(expData), err)
 	}
 	if code := a.run([]string{"-g", "log", "-c"}); code != 0 {
 		t.Fatalf("log clear: %d", code)
@@ -204,19 +226,13 @@ func TestLogClearLimitAndExport(t *testing.T) {
 }
 
 func TestShellAndRepositoryHelpers(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		if shell, args := detectShell(); shell == "" || len(args) == 0 {
-			t.Fatal("detectShell did not find a Windows shell")
-		}
-	} else {
-		if shell, args := detectShell(); shell == "" || len(args) == 0 {
-			t.Fatal("detectShell did not find a Unix shell")
-		}
+	if shell, args := detectShell(); shell == "" || len(args) == 0 {
+		t.Fatalf("detectShell did not find a shell on %s", runtime.GOOS)
 	}
 
 	cases := map[string]bool{
 		"https://github.com/ngkyann/scli": true,
-		"http://github.com/ngkyann/scli/": true,
+		"http://github.com/ngkyann/scli/": false,
 		"git@github.com:ngkyann/scli.git": true,
 		"ngkyann/scli":                    true,
 		"invalid":                         false,
@@ -256,19 +272,22 @@ func TestUninstallConfirmation(t *testing.T) {
 		t.Fatalf("uninstall extra args code = %d, want 2", code)
 	}
 
+	public := a.publicPath()
+	if err := os.WriteFile(public, []byte("hello = 'echo hello'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	a.in = bufio.NewReader(strings.NewReader("n\n"))
 	if code := a.run([]string{"uninstall"}); code != 0 {
 		t.Fatalf("uninstall cancel code = %d", code)
+	}
+	if _, err := os.Stat(public); err != nil {
+		t.Fatalf("uninstall cancel deleted public.toml: %v", err)
 	}
 
 	if runtime.GOOS == "windows" {
 		return
 	}
 	if err := os.WriteFile(a.exe, []byte("binary"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	public := a.publicPath()
-	if err := os.WriteFile(public, []byte("hello = 'echo hello'\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	logPath := filepath.Join(filepath.Dir(public), "log.txt")
@@ -293,9 +312,6 @@ func TestInstallCommand(t *testing.T) {
 	if code := a.run([]string{"install", "extra"}); code != 2 {
 		t.Fatalf("install extra args code = %d, want 2", code)
 	}
-	if code := a.run([]string{"uninstall", "extra"}); code != 2 {
-		t.Fatalf("uninstall extra args code = %d, want 2", code)
-	}
 }
 
 func TestInstallToPathPlatformHandling(t *testing.T) {
@@ -305,7 +321,10 @@ func TestInstallToPathPlatformHandling(t *testing.T) {
 			t.Fatalf("installToPath on %s returned %d, want 2", runtime.GOOS, code)
 		}
 	}
-	if got := powershellQuote(`C:\Users\O'Brien\scli`); got != `C:\Users\O''Brien\scli` {
-		t.Fatalf("powershellQuote = %q", got)
+	if got := normalizeWinPathEntry(`C:\\`); got != `C:\` {
+		t.Fatalf("normalizeWinPathEntry drive root = %q, want C:\\", got)
+	}
+	if got := normalizeWinPathEntry(`  "C:\Tools\scli\"  `); got != `C:\Tools\scli` {
+		t.Fatalf("normalizeWinPathEntry quoted = %q", got)
 	}
 }
