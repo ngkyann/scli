@@ -198,12 +198,8 @@ func TestLogClearLimitAndExport(t *testing.T) {
 	if code := a.run([]string{"-g", "log", "-c"}); code != 0 {
 		t.Fatalf("log clear: %d", code)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) != 0 {
-		t.Fatalf("log was not cleared: %q", data)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("log file should be removed after log -c, err=%v", err)
 	}
 }
 

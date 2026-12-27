@@ -832,7 +832,7 @@ func (a *app) installToPath(args []string) int {
 
 	publicPath := a.publicPath()
 	if _, err := os.Stat(publicPath); errors.Is(err, os.ErrNotExist) {
-		defaultPublic := "# Public shortcuts — dùng chung cho mọi project.\nhello = 'echo Xin chao, day la scli!'\ncheck = 'go test ./...'\n"
+		defaultPublic := "# Public shortcuts — dùng chung cho mọi project.\nhello = 'echo \"Xin chao, day la scli!\"'\ncheck = 'go test ./...'\n"
 		if err := os.WriteFile(publicPath, []byte(defaultPublic), 0o644); err != nil {
 			fmt.Fprintf(a.err, "Không tạo được public.toml: %v\n", err)
 			return 1

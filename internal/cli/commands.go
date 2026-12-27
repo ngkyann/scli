@@ -642,7 +642,7 @@ type logEntry struct {
 	Raw       string `json:"raw"`
 }
 
-var logLineRE = regexp.MustCompile(`^\[([^\]]+)\]\s+(\S+)\s+(\S+)\s+exit=(-?\d+)\s?(.*)$`)
+var logLineRE = regexp.MustCompile(`^\[([^\]]+)\]\s+(\S+)\s+(\S+)\s+exit=(-?\d+)(?:\s+(.*))?$`)
 
 func parseLogLine(line string) logEntry {
 	m := logLineRE.FindStringSubmatch(line)
@@ -750,7 +750,9 @@ func (a *app) showLog(sc scope, args []string) int {
 	if clear {
 		var clearErr error
 		withLogLock(path, func(bool) {
-			clearErr = os.WriteFile(path, nil, 0o600)
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				clearErr = err
+			}
 			if clearErr == nil {
 				removeLogBackups(path)
 			}

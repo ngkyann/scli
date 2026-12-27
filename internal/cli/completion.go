@@ -112,7 +112,7 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 	case "init", "install":
 		return filterPrefixUnique([]string{"-h", "--help"}, prefix)
 	case "completion":
-		return filterPrefixUnique([]string{"bash", "zsh", "fish", "powershell", "-h", "--help"}, prefix)
+		return filterPrefixUnique([]string{"bash", "zsh", "fish", "powershell", "pwsh", "-h", "--help"}, prefix)
 	case "tutorial":
 		return filterPrefixUnique([]string{"--basic", "--advance", "--all", "-a", "--auto", "-i", "--interactive", "--exit", "-h", "--help"}, prefix)
 	case "help":

@@ -5,7 +5,7 @@
 # Sửa file:     scli list -e
 
 # --- Shortcuts ---
-hello = 'echo Xin chao, day la scli!'
+hello = 'echo "Xin chao, day la scli!"'
 check = 'go test ./...'
 
 # --- Examples ---

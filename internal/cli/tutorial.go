@@ -202,10 +202,14 @@ func (a *app) tutorial(args []string) int {
 			fmt.Fprintf(a.out, "  %s %s\n", st.dim(">>"), st.bold(step.display[i]))
 			if i < len(step.stdin) && step.stdin[i] != "" {
 				sandbox.in = bufio.NewReader(strings.NewReader(step.stdin[i]))
+				// Scripted interactive prompts (e.g. edit) stay in tutorial output instead of polluting stderr.
+				sandbox.err = a.out
 			} else {
 				sandbox.in = bufio.NewReader(strings.NewReader(""))
+				sandbox.err = a.err
 			}
 			_ = sandbox.run(cmdArgs)
+			sandbox.err = a.err
 		}
 		fmt.Fprintln(a.out)
 	}
