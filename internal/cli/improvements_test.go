@@ -601,8 +601,12 @@ func TestMergePathEntriesAndShellHelpers(t *testing.T) {
 	if got := formatRefreshPathCommand("cmd.exe", `D:\scli`); !strings.Contains(got, `set "PATH=%PATH%;D:\scli"`) {
 		t.Fatalf("cmd refresh cmd = %q", got)
 	}
-	if got := formatRefreshPathCommand(`C:\Program Files\Git\usr\bin\bash.exe`, `D:\scli`); got != `export PATH="$PATH:/d/scli"` {
-		t.Fatalf("bash refresh cmd = %q", got)
+	wantBashRefresh := `export PATH="$PATH:/d/scli"`
+	if runtime.GOOS != "windows" {
+		wantBashRefresh = `export PATH="$PATH:D:\\scli"`
+	}
+	if got := formatRefreshPathCommand(`C:\Program Files\Git\usr\bin\bash.exe`, `D:\scli`); got != wantBashRefresh {
+		t.Fatalf("bash refresh cmd = %q, want %q", got, wantBashRefresh)
 	}
 	if args, ok := matchKnownShellArgs("pwsh.exe"); !ok || len(args) == 0 || args[0] != "-Command" {
 		t.Fatalf("matchKnownShellArgs(pwsh.exe) = %v, %v", args, ok)
@@ -1406,13 +1410,19 @@ func TestDeepBugFixesRound2(t *testing.T) {
 	}
 
 	// 5. formatRefreshPathCommand handles .exe/additional POSIX shells.
+	wantPOSIXRefresh := `export PATH="$PATH:/d/scli"`
+	wantFishRefresh := `set -gx PATH $PATH "/d/scli"`
+	if runtime.GOOS != "windows" {
+		wantPOSIXRefresh = `export PATH="$PATH:D:\\scli"`
+		wantFishRefresh = `set -gx PATH $PATH "D:\\scli"`
+	}
 	for _, sh := range []string{"zsh.exe", "sh.exe", "dash", "ash", "ksh"} {
-		if got := formatRefreshPathCommand(sh, `D:\scli`); got != `export PATH="$PATH:/d/scli"` {
-			t.Errorf("formatRefreshPathCommand(%q) = %q", sh, got)
+		if got := formatRefreshPathCommand(sh, `D:\scli`); got != wantPOSIXRefresh {
+			t.Errorf("formatRefreshPathCommand(%q) = %q, want %q", sh, got, wantPOSIXRefresh)
 		}
 	}
-	if got := formatRefreshPathCommand("fish.exe", `D:\scli`); got != `set -gx PATH $PATH "/d/scli"` {
-		t.Errorf("formatRefreshPathCommand(fish.exe) = %q", got)
+	if got := formatRefreshPathCommand("fish.exe", `D:\scli`); got != wantFishRefresh {
+		t.Errorf("formatRefreshPathCommand(fish.exe) = %q, want %q", got, wantFishRefresh)
 	}
 
 	// 6. Inline comment preserved on escaped double-quoted TOML key.
