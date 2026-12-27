@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -15,11 +15,12 @@ func newTestApp(t *testing.T) *app {
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	return &app{
-		in:  bufio.NewReader(strings.NewReader("")),
-		out: &stdout,
-		err: &stderr,
-		cwd: dir,
-		exe: filepath.Join(dir, "scli"),
+		in:      bufio.NewReader(strings.NewReader("")),
+		out:     &stdout,
+		err:     &stderr,
+		cwd:     dir,
+		exe:     filepath.Join(dir, "scli"),
+		version: defaultVersion,
 	}
 }
 

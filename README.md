@@ -7,7 +7,7 @@ SCLI là công cụ CLI gọn nhẹ (một binary duy nhất) giúp biến các 
 [![Release](https://img.shields.io/github/v/release/ngkyann/scli)](https://github.com/ngkyann/scli/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[Releases](https://github.com/ngkyann/scli/releases) · [Danh sách lệnh](COMMAND_LISTS.md) · [Cấu hình](docs/CONFIGURATION.md) · [Phát triển & Release](docs/DEVELOPMENT.md) · [Báo lỗi](https://github.com/ngkyann/scli/issues)
+[Releases](https://github.com/ngkyann/scli/releases) · [Danh sách lệnh](docs/COMMAND_LISTS.md) · [Cấu hình](docs/CONFIGURATION.md) · [Phát triển & Release](docs/DEVELOPMENT.md) · [AI Spec](README_FOR_AI.json) · [Báo lỗi](https://github.com/ngkyann/scli/issues)
 
 ---
 
@@ -91,9 +91,10 @@ scli tutorial --exit     # Dọn sạch sandbox cũ nếu còn sót
 
 | Tài liệu | Nội dung |
 | --- | --- |
-| [COMMAND_LISTS.md](COMMAND_LISTS.md) | Cú pháp, phạm vi, bảng đầy đủ lệnh, placeholder (data/raw/secret), flag chạy thử & exit code |
+| [docs/COMMAND_LISTS.md](docs/COMMAND_LISTS.md) | Cú pháp, phạm vi, bảng đầy đủ lệnh, placeholder (data/raw/secret), flag chạy thử & exit code |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Public/Private, bảo mật secret, ma trận tương thích shell, biến môi trường, log & Tab completion |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Build từ source, WiX v7 MSI, fuzz testing, CI/CD, Build Provenance, WinGet & cấu trúc repo |
+| [README_FOR_AI.json](README_FOR_AI.json) | Đặc tả JSON tối ưu token dành cho AI agent (cú pháp, quy tắc, schema, bẫy thường gặp) |
 
 ---
 

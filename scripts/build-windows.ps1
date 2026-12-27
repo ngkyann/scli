@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $RepoRoot
 
 $Version = (Get-Content -Raw Version).Trim()
 if ($env:SCLI_VERSION) { $Version = $env:SCLI_VERSION }
@@ -39,5 +40,5 @@ go build -trimpath `
   -o scli.exe .
 if ($LASTEXITCODE -ne 0) { throw "go build failed: $LASTEXITCODE" }
 
-Write-Host "Done: $PSScriptRoot\scli.exe"
+Write-Host "Done: $RepoRoot\scli.exe"
 Write-Host 'Run: .\scli.exe version'

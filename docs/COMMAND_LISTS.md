@@ -1,6 +1,6 @@
 # Danh sách lệnh SCLI
 
-← Quay lại [README.md](README.md)
+← Quay lại [README.md](../README.md)
 
 ## Cú pháp & phạm vi
 
@@ -34,7 +34,7 @@ Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi m�
 | `scli which [--json] <key>` | Xem scope, file nguồn, lệnh gốc, logging, placeholder và override |
 | `scli log [-n N\|-c\|-e\|--json]` | Xem log (đọc cả bản xoay vòng), xóa, export (`-o FILE` hoặc `PATH=FILE`) hoặc xuất JSON |
 | `scli doctor [--json]` | Kiểm tra PATH, symlink hỏng, quyền `.scli`, shell, editor, TOML và log |
-| `scli completion <shell>` | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`) |
+| `scli completion <shell>` | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`, `pwsh`) |
 | `scli tutorial [flag]` | Thực hành trong môi trường ảo (`--basic`, `--advance`, `--all`/`-a`, `--auto`, `--exit`) |
 | `scli install` | Thêm thư mục SCLI vào User `PATH` trên Windows |
 | `scli update [--check]` | Kiểm tra hoặc cập nhật từ GitHub Releases (SemVer + SHA256 + rollback Windows) |

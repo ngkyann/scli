@@ -1,6 +1,6 @@
 # Phát triển, Build & Phát hành
 
-← Quay lại [README.md](../README.md) · Xem thêm [COMMAND_LISTS.md](../COMMAND_LISTS.md)
+← Quay lại [README.md](../README.md) · Xem thêm [COMMAND_LISTS.md](COMMAND_LISTS.md)
 
 ## Build từ source
 
@@ -8,13 +8,13 @@ Yêu cầu Go 1.21+ (khuyến nghị Go 1.24+ — bắt buộc trên macOS 15+/2
 
 ```powershell
 # Windows (PowerShell)
-.\build-windows.ps1
+.\scripts\build-windows.ps1
 
 # Windows (CMD)
-build-windows.bat
+scripts\build-windows.bat
 
 # Build đa nền tảng (Windows, Linux, macOS × amd64/arm64)
-.\build.ps1   # hoặc ./build.sh trên macOS/Linux
+.\scripts\build.ps1   # hoặc ./scripts/build.sh trên macOS/Linux
 ```
 
 ## Kiểm thử & Fuzz testing
@@ -24,10 +24,10 @@ go vet ./...
 go test -v ./...
 
 # Fuzz testing nội bộ
-go test -fuzz=FuzzParsePlaceholders -fuzztime=10s
-go test -fuzz=FuzzValidatePlaceholders -fuzztime=10s
-go test -fuzz=FuzzExpandDetailed -fuzztime=10s
-go test -fuzz=FuzzLoadDictContent -fuzztime=10s
+go test -fuzz=FuzzParsePlaceholders -fuzztime=10s ./internal/cli
+go test -fuzz=FuzzValidatePlaceholders -fuzztime=10s ./internal/cli
+go test -fuzz=FuzzExpandDetailed -fuzztime=10s ./internal/cli
+go test -fuzz=FuzzLoadDictContent -fuzztime=10s ./internal/cli
 ```
 
 ## Build bộ cài MSI bằng WiX Toolset v7
@@ -47,9 +47,9 @@ wix eula accept wix7
 Chỉ cần cập nhật file **`Version`** và push lên nhánh `main`:
 
 ```sh
-echo 0.1.6 > Version
+echo 0.1.7 > Version
 git add Version
-git commit -m "chore: release 0.1.6"
+git commit -m "chore: release 0.1.7"
 git push origin main
 ```
 
@@ -80,24 +80,26 @@ Thao tác WinGet thủ công:
 
 ```text
 scli/
-├── main.go              # Entrypoint, điều phối lệnh, help và //go:embed Version
-├── dict.go              # Đọc/ghi TOML nguyên tử, bảo toàn comment, [_no_log], validate key
-├── commands.go          # add, set, edit, rename, remove, list, which, log (+ rotation/lock)
-├── runner.go            # Tra cứu, placeholder (data/raw/secret), quoting (POSIX/Fish/PS/CMD/Nu)
-├── secret_windows.go    # Nhập ẩn secret (tắt ENABLE_ECHO_INPUT) trên Windows console
-├── secret_unix.go       # Nhập ẩn secret (stty -echo) trên Unix TTY
-├── shell_windows.go     # Dò tiến trình cha Win32 & ưu tiên Git Bash thật
-├── shell_other.go       # Dò tiến trình cha trên Linux (/proc) & fallback Unix
-├── lifecycle.go         # update (SemVer + SHA256 + rollback), uninstall an toàn, install
-├── path_windows.go      # Cập nhật HKCU\Environment\Path (REG_EXPAND_SZ + WM_SETTINGCHANGE)
-├── path_other.go        # Stub PATH cho nền tảng non-Windows
-├── doctor.go            # Chẩn đoán PATH, symlink hỏng, shell, editor, dict, log
-├── completion.go        # Tab completion (bash/zsh/fish/powershell) & __complete
-├── tutorial.go          # Hướng dẫn thực hành trong môi trường tạm (--basic/--advance/--all/--exit)
-├── style.go             # Màu ANSI theo TTY/NO_COLOR, căn cột động, Levenshtein
-├── main_test.go         # Test suite gốc
-├── improvements_test.go # Test suite mở rộng & cross-shell injection
-├── fuzz_test.go         # Fuzz testing cho placeholder parser, expand và TOML dict
+├── main.go              # Root entrypoint tối giản, đọc CLI từ internal/cli và //go:embed Version
+├── internal/cli/
+│   ├── app.go               # Điều phối lệnh, help, cờ toàn cục, appVersion/appRepository
+│   ├── dict.go              # Đọc/ghi TOML nguyên tử, bảo toàn comment, [_no_log], validate key
+│   ├── commands.go          # add, set, edit, rename, remove, list, which, log (+ rotation/lock)
+│   ├── runner.go            # Tra cứu, placeholder (data/raw/secret), quoting (POSIX/Fish/PS/CMD/Nu)
+│   ├── secret_windows.go    # Nhập ẩn secret (tắt ENABLE_ECHO_INPUT) trên Windows console
+│   ├── secret_unix.go       # Nhập ẩn secret (stty -echo) trên Unix TTY
+│   ├── shell_windows.go     # Dò tiến trình cha Win32 & ưu tiên Git Bash thật
+│   ├── shell_other.go       # Dò tiến trình cha trên Linux (/proc) & fallback Unix
+│   ├── lifecycle.go         # update (SemVer + SHA256 + rollback), uninstall an toàn, install
+│   ├── path_windows.go      # Cập nhật HKCU\Environment\Path (REG_EXPAND_SZ + WM_SETTINGCHANGE)
+│   ├── path_other.go        # Stub PATH cho nền tảng non-Windows
+│   ├── doctor.go            # Chẩn đoán PATH, symlink hỏng, shell, editor, dict, log
+│   ├── completion.go        # Tab completion (bash/zsh/fish/powershell/pwsh) & __complete
+│   ├── tutorial.go          # Hướng dẫn thực hành trong môi trường tạm (--basic/--advance/--all/--exit)
+│   ├── style.go             # Màu ANSI theo TTY/NO_COLOR, căn cột động, Levenshtein
+│   ├── main_test.go         # Test suite gốc
+│   ├── improvements_test.go # Test suite mở rộng & cross-shell injection
+│   └── fuzz_test.go         # Fuzz testing cho placeholder parser, expand và TOML dict
 ├── installer/
 │   ├── scli.wxs         # Định nghĩa WiX v7 per-user MSI
 │   └── build-msi.ps1    # Script build MSI và trích msi-metadata.json
@@ -105,15 +107,22 @@ scli/
 │   ├── generate-manifest.ps1
 │   ├── publish-to-winget.ps1
 │   └── manifests/
+├── scripts/
+│   ├── build.ps1
+│   ├── build-windows.ps1
+│   ├── build-windows.bat
+│   └── build.sh
 ├── docs/
+│   ├── COMMAND_LISTS.md
 │   ├── CONFIGURATION.md
-│   └── DEVELOPMENT.md
-├── build.ps1 / build-windows.ps1 / build-windows.bat / build.sh
+│   ├── DEVELOPMENT.md
+│   ├── IMPROVEMENT_REPORT.md
+│   └── MANUAL_QA_REPORT.md
 ├── .github/workflows/release.yml
 ├── .gitattributes
 ├── Version
 ├── public.toml
-├── COMMAND_LISTS.md
 ├── LICENSE
-└── README.md
+├── README.md
+└── README_FOR_AI.json
 ```

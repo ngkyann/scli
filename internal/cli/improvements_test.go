@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -22,11 +22,12 @@ func newCapturedApp(t *testing.T, stdin string) (*app, *bytes.Buffer, *bytes.Buf
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	return &app{
-		in:  bufio.NewReader(strings.NewReader(stdin)),
-		out: &stdout,
-		err: &stderr,
-		cwd: dir,
-		exe: filepath.Join(dir, "scli"),
+		in:      bufio.NewReader(strings.NewReader(stdin)),
+		out:     &stdout,
+		err:     &stderr,
+		cwd:     dir,
+		exe:     filepath.Join(dir, "scli"),
+		version: defaultVersion,
 	}, &stdout, &stderr
 }
 
@@ -487,13 +488,20 @@ func TestUninstallYesFlagAndNoColor(t *testing.T) {
 }
 
 func TestAppVersionMatchesVersionFile(t *testing.T) {
-	raw, err := os.ReadFile("Version")
+	raw, err := os.ReadFile(filepath.Join("..", "..", "Version"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := strings.TrimPrefix(strings.TrimSpace(string(raw)), "v")
-	if appVersion != want {
-		t.Fatalf("appVersion = %q, want %q (from Version file)", appVersion, want)
+	if defaultVersion != want {
+		t.Fatalf("defaultVersion = %q, want %q (from Version file)", defaultVersion, want)
+	}
+	mainSrc, err := os.ReadFile(filepath.Join("..", "..", "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mainSrc), "//go:embed Version") {
+		t.Fatalf("root main.go should embed Version")
 	}
 }
 

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"errors"
@@ -41,7 +41,7 @@ func (a *app) doctor(args []string) int {
 	}
 
 	// 1. Version & executable.
-	add("Version", "ok", fmt.Sprintf("scli %s (%s/%s)", appVersion, runtime.GOOS, runtime.GOARCH))
+	add("Version", "ok", fmt.Sprintf("scli %s (%s/%s)", a.appVersion(), runtime.GOOS, runtime.GOARCH))
 	add("Binary", "info", a.exe)
 
 	// 2. Shell detection (reused for PATH refresh hint).

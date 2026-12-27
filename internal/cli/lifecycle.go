@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"crypto/sha256"
@@ -295,7 +295,7 @@ func (a *app) newGitHubRequest(url, accept string) (*http.Request, error) {
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	req.Header.Set("User-Agent", "scli-updater/"+appVersion)
+	req.Header.Set("User-Agent", "scli-updater/"+a.appVersion())
 	if strings.HasPrefix(url, a.getReleaseAPIBase()+"/") {
 		if tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
@@ -325,7 +325,7 @@ func (a *app) update(args []string) int {
 		repoURL = strings.TrimSpace(os.Getenv("SCLI_REPOSITORY"))
 	}
 	if repoURL == "" {
-		repoURL = strings.TrimSpace(appRepository)
+		repoURL = strings.TrimSpace(a.appRepository())
 	}
 	repo, ok := repositoryOwnerName(repoURL)
 	if !ok {
@@ -365,23 +365,24 @@ func (a *app) update(args []string) int {
 	}
 
 	latest := strings.TrimPrefix(release.TagName, "v")
-	current := strings.TrimPrefix(appVersion, "v")
+	curVer := a.appVersion()
+	current := strings.TrimPrefix(curVer, "v")
 	if cmp, ok := compareSemver(latest, current); ok {
 		if cmp == 0 {
-			fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", appVersion)
+			fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", curVer)
 			return 0
 		}
 		if cmp < 0 {
-			fmt.Fprintf(a.out, "Phiên bản hiện tại (%s) mới hơn release mới nhất (%s); không hạ cấp.\n", appVersion, release.TagName)
+			fmt.Fprintf(a.out, "Phiên bản hiện tại (%s) mới hơn release mới nhất (%s); không hạ cấp.\n", curVer, release.TagName)
 			return 0
 		}
 	} else if latest == current {
-		fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", appVersion)
+		fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", curVer)
 		return 0
 	}
 
 	if checkOnly {
-		fmt.Fprintf(a.out, "Có bản cập nhật mới: %s -> %s\nChạy \"scli update\" để cập nhật.\n", appVersion, release.TagName)
+		fmt.Fprintf(a.out, "Có bản cập nhật mới: %s -> %s\nChạy \"scli update\" để cập nhật.\n", curVer, release.TagName)
 		return 0
 	}
 

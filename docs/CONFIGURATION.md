@@ -1,6 +1,6 @@
 # Cấu hình, Shell & Bảo mật
 
-← Quay lại [README.md](../README.md) · Xem thêm [COMMAND_LISTS.md](../COMMAND_LISTS.md)
+← Quay lại [README.md](../README.md) · Xem thêm [COMMAND_LISTS.md](COMMAND_LISTS.md)
 
 ## Public và Private
 

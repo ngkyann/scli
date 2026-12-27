@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 set -eu
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 
 APP_NAME=scli
 VERSION=$(tr -d '\r\n' < Version)

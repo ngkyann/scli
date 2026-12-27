@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -142,12 +142,15 @@ func (a *app) tutorial(args []string) int {
 	}
 
 	sandbox := &app{
-		in:      bufio.NewReader(strings.NewReader("")),
-		out:     a.out,
-		err:     a.err,
-		cwd:     projectDir,
-		exe:     sandboxExe,
-		noColor: a.noColor,
+		in:         bufio.NewReader(strings.NewReader("")),
+		stdinFile:  a.stdinFile,
+		out:        a.out,
+		err:        a.err,
+		cwd:        projectDir,
+		exe:        sandboxExe,
+		version:    a.appVersion(),
+		repository: a.appRepository(),
+		noColor:    a.noColor,
 	}
 
 	st := a.outStyle()

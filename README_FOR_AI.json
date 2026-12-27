@@ -1,0 +1,156 @@
+{
+  "tool": "scli",
+  "v": "0.1.6",
+  "repo": "https://github.com/ngkyann/scli",
+  "lang": "vi_cli_output",
+  "probe": "scli --no-color doctor --json",
+  "ai_rules": [
+    "always pass --no-color (or NO_COLOR=1) & --json on list|which|log|doctor",
+    "non_interactive: pass -y on set|uninstall; avoid list -e and interactive edit without --no-log|--log; pass every required {p} via p=v or --skip (only if defaults exist)",
+    "dry_run: scli <key> -s prints raw template; scli <key> -t [--skip] [p=v] prints shell-quoted cmd without running/logging (secrets masked ***)",
+    "global flags (-g|--public|--global,-p|--private,--no-color) MUST precede <cmd|key>",
+    "scli install is Windows-only (exits 2 on macOS/Linux)",
+    "private.toml is project-scoped NOT encrypted (Unix perms .scli=0700, private.toml/log.txt=0600); use ${ENV_VAR} or {*secret}/SECRET(...), never plaintext secrets in TOML",
+    "branch on exit code and --json, not localized Vietnamese stdout/stderr"
+  ],
+  "install": {
+    "release_base": "https://github.com/ngkyann/scli/releases/download/v0.1.6",
+    "win_winget": "winget install --id ngkyann.scli --accept-package-agreements --accept-source-agreements",
+    "win_msi": "per-user %LOCALAPPDATA%\\Programs\\scli (no UAC): download {release_base}/scli-windows-<amd64|arm64>.msi -> msiexec /i <msi> /qn /norestart",
+    "win_zip": "download {release_base}/scli-windows-<amd64|arm64>.zip -> copy scli.exe (+ public.toml if absent) to %LOCALAPPDATA%\\Programs\\scli -> run scli.exe install",
+    "unix_zip": "os=$(uname -s|tr A-Z a-z); arch amd64|arm64; download {release_base}/scli-<os>-<arch>.zip -> put scli (+ public.toml if absent) in ~/.local/bin -> chmod +x -> add ~/.local/bin to PATH",
+    "source": "go build -trimpath -ldflags \"-s -w\" -o scli . (Go 1.21+; Go 1.24+ macOS; embeds Version)",
+    "upgrade": "winget upgrade ngkyann.scli (WinGet/MSI) or scli update [--check] (portable, SemVer 2.0.0+SHA256+rollback)"
+  },
+  "paths_and_scope": {
+    "public": "<exe_dir>/public.toml (log: <exe_dir>/log.txt)",
+    "private": "nearest ancestor .scli/private.toml from cwd (log: .scli/log.txt)",
+    "resolution": "default Private->Public; -g public-only; -p private-only (errors before scli init)",
+    "toml": "atomic writes preserve comments & examples; [_no_log] stores log-disabled keys across rename"
+  },
+  "key_rules": {
+    "regex": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+    "blocked": "case-insensitive OS/CLI cmds & builtins (cd,ls,git,go,python,node,docker,scli,version,update,uninstall,install,init,add,set,edit,rename,remove,rm,list,which,help,log,doctor,completion,tutorial,...)"
+  },
+  "global_flags": [
+    "-g|--public|--global",
+    "-p|--private",
+    "--no-color"
+  ],
+  "cmds": {
+    "version": "version|-V|--version [--help]",
+    "help": "help [cmd|key] (-h|--help)",
+    "init": "init (creates .scli/private.toml)",
+    "add": "add [--no-log] k=v (fails if key exists)",
+    "set": "set [-y|--yes] [--no-log|--log] k=v (create/overwrite)",
+    "edit": "edit [--no-log|--log] <key> (flags toggle logging; interactive if omitted)",
+    "rename": "rename <old> = <new> (keeps _no_log)",
+    "remove": "remove <key> (full word only, not rm)",
+    "list": "list [-v|-e] [--json] [filter]",
+    "which": "which [--json] <key>",
+    "log": "log [-n N|-c|-e [-o FILE|PATH=FILE]|--json] (reads .3->.2->.1->log.txt; -c deletes main+backups)",
+    "doctor": "doctor [--json]",
+    "completion": "completion <bash|zsh|fish|powershell|pwsh>",
+    "tutorial": "tutorial [--basic|--advance|--all|-a|--auto|--interactive|--exit] (temp dir sandbox, auto-cleanup, log -e blocked)",
+    "install": "install (Windows User PATH + public.toml merge)",
+    "update": "update [--check]",
+    "uninstall": "uninstall [-y] [-a|--all] (-a also deletes nearest .scli/)",
+    "exec": "<key> [-s|--show] [-t|--test] [--skip] [--no-log] [--help] [p=v ...]"
+  },
+  "placeholders": {
+    "regex": "\\{(!\\*|\\*!|!|\\*|raw:secret:|secret:raw:|raw:|secret:)?([A-Za-z_][A-Za-z0-9_]*)(?:=([^{}]+))?\\}",
+    "modes": {
+      "data": "{name} or {name=def} -> per-shell quoting",
+      "raw": "{!name} or {raw:name} -> unescaped shell interpolation",
+      "secret": "{*name} or {secret:name} -> shell-quoted + hidden TTY input + masked *** everywhere",
+      "raw_secret": "{!*name}|{*!name}|{raw:secret:name}|{secret:raw:name} -> unquoted + masked ***"
+    },
+    "env_passthru": "${VAR} preserved for shell expansion",
+    "wrappers": {
+      "NUM(n)": "numeric, ,->., rejects NaN|Inf|_",
+      "STR(s)": "literal inner text",
+      "SECRET(s)": "literal at runtime, masked *** in -s/-t/--help/which/list/log"
+    },
+    "precedence": "CLI p=v overrides prompt/default; unknown p=v rejected before prompts"
+  },
+  "shells": {
+    "detected": "parent-process lookup across bash|zsh|sh|fish|powershell|pwsh|cmd|nu (fallback sh Unix, cmd Windows)",
+    "quoting": "POSIX, Fish, PowerShell (incl. Unicode curly quotes), CMD, Nushell (r#'...'#)",
+    "override": "SCLI_SHELL"
+  },
+  "env": [
+    "SCLI_SHELL",
+    "SCLI_EDITOR",
+    "EDITOR",
+    "NO_COLOR",
+    "SCLI_NO_COLOR",
+    "SCLI_LOG_MAX_BYTES(1048576)",
+    "SCLI_LOG_MAX_BACKUPS(3)",
+    "GITHUB_TOKEN",
+    "SCLI_REPOSITORY_URL",
+    "SCLI_REPOSITORY",
+    "SCLI_VERSION"
+  ],
+  "json_schemas": {
+    "list": [
+      {
+        "scope": "public|private",
+        "path": "str",
+        "key": "str",
+        "command": "str",
+        "overrides_public": "bool",
+        "no_log?": "bool",
+        "placeholders?": [
+          "str"
+        ]
+      }
+    ],
+    "which": {
+      "key": "str",
+      "scope": "str",
+      "path": "str",
+      "command": "str",
+      "overrides_public": "bool",
+      "shadowed_command?": "str",
+      "no_log?": "bool",
+      "placeholders?": [
+        {
+          "name": "str",
+          "required": "bool",
+          "default?": "str",
+          "raw?": "bool",
+          "secret?": "bool"
+        }
+      ]
+    },
+    "log": [
+      {
+        "timestamp?": "str",
+        "status?": "str",
+        "key?": "str",
+        "exit_code?": "int",
+        "command?": "str",
+        "raw": "str"
+      }
+    ],
+    "doctor": [
+      {
+        "name": "str",
+        "status": "ok|warn|err|info",
+        "detail": "str"
+      }
+    ]
+  },
+  "exit_codes": {
+    "0": "ok",
+    "1": "update/uninstall partial fail or doctor err",
+    "2": "syntax/flag/TOML/placeholder/unsupported-OS error",
+    "N": "child shell exit code"
+  },
+  "gotchas": [
+    "use remove/rename (not rm/rn)",
+    "-p <key> errors if .scli/private.toml missing (run scli init)",
+    "multiline cmds & ANSI control chars auto-escaped in logs",
+    "Windows cross-shell dry-run (-t): set SCLI_SHELL explicitly"
+  ]
+}

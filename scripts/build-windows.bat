@@ -1,6 +1,6 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 for /f "usebackq delims=" %%V in ("Version") do set "VERSION=%%V"
 if not "%SCLI_VERSION%"=="" set "VERSION=%SCLI_VERSION%"

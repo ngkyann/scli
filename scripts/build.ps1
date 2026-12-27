@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $RepoRoot
 
 $Version = (Get-Content -Raw Version).Trim()
 if ($env:SCLI_VERSION) { $Version = $env:SCLI_VERSION }
