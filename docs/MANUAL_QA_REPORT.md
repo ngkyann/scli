@@ -1,8 +1,11 @@
 # Báo cáo QA & Hiệu năng — SCLI `0.1.6`
 
+← Quay lại [README.md](../README.md) · Đặc tả AI: [README_FOR_AI.json](../README_FOR_AI.json) · Đánh giá Agent: [AGENT_BENCHMARK.md](AGENT_BENCHMARK.md)
+
 - **Ngày thực hiện:** 2026-12-27 *(chạy lại sau khi sửa cả 5 điểm `WARN`)*
 - **Phiên bản:** `0.1.6` (nền commit `0b0660f` + 5 bản sửa bug/UX trong working tree)
-- **Binary kiểm thử:** [scli.exe](file:///d:/SHARED/Github/scli/scli.exe) (`scli 0.1.6`, `windows/amd64`, **7.909.888 bytes ≈ 7,54 MiB**, Go `go1.27.5`, build `-trimpath -ldflags "-s -w"`)
+- **Binary kiểm thử:** `scli.exe` (`scli 0.1.6`, `windows/amd64`, **7.909.888 bytes ≈ 7,54 MiB**, Go `go1.27.5`, build `-trimpath -ldflags "-s -w"`)
+- **Đồng bộ tài liệu:** Mốc số liệu (`0.1.6`, `7.909.888 bytes`, `203 / 203 PASS · 0 WARN · 0 FAIL`, `2026-12-27`) đã được đồng bộ 1:1 với [README_FOR_AI.json](../README_FOR_AI.json) (`qa_status`, `docs`, `gotchas`) và [AGENT_BENCHMARK.md](AGENT_BENCHMARK.md).
 - **Cách ly:** Copy binary sang sandbox tạm (`%TEMP%\scli-qa-016-*`) với `USERPROFILE`/`HOME` giả; không chạm tới `public.toml`, `log.txt`, `.scli/` hay User `PATH` thật; đã tự xóa sạch sau khi chạy (`CLEANED=True`).
 - **Phạm vi:** Mở rộng từ **81 bài kiểm thử (`0.1.5`)** lên **203 kiểm thử E2E hợp nhất (`2,5×`)**, thêm đối chiếu schema `README_FOR_AI.json`, stress scale **`2.000` shortcut**, concurrency **`32× CMD` + `Mixed 16`** với kiểm regex chặt toàn dòng log, và cross-build đủ **6 target**.
 
@@ -12,11 +15,11 @@
 
 | # | Vấn đề phát hiện ở vòng QA `0.1.6` đầu | Cách sửa | File sửa |
 | :---: | --- | --- | --- |
-| 1 | `log --json` giữ 2 khoảng trắng đầu trong `command` (`"  echo hello"`) | Đổi `logLineRE` từ `exit=(-?\d+)\s?(.*)$` → `exit=(-?\d+)(?:\s+(.*))?$` | [commands.go](file:///d:/SHARED/Github/scli/internal/cli/commands.go) |
-| 2 | Shortcut mẫu `hello` tách thành 5 dòng dưới PowerShell | Bọc nháy kép chuỗi: `hello = 'echo "Xin chao, day la scli!"'` | [public.toml](file:///d:/SHARED/Github/scli/public.toml), [lifecycle.go](file:///d:/SHARED/Github/scli/internal/cli/lifecycle.go) |
-| 3 | `__complete completion` thiếu gợi ý `pwsh` | Thêm `"pwsh"` vào `completionCandidates` cho `completion` | [completion.go](file:///d:/SHARED/Github/scli/internal/cli/completion.go) |
-| 4 | `tutorial --basic/--all/-a --auto` in gợi ý bước `edit` ra `stderr` | Điều hướng `sandbox.err = a.out` trong các bước có `step.stdin` tự động (khôi phục sau mỗi lệnh) | [tutorial.go](file:///d:/SHARED/Github/scli/internal/cli/tutorial.go) |
-| 5 | `log -c` truncate `log.txt` về `0 byte` thay vì xóa hẳn file | Đổi sang `os.Remove(path)` (bỏ qua `os.ErrNotExist`) và cập nhật unit test `TestLogClearLimitAndExport` | [commands.go](file:///d:/SHARED/Github/scli/internal/cli/commands.go), [main_test.go](file:///d:/SHARED/Github/scli/internal/cli/main_test.go) |
+| 1 | `log --json` giữ 2 khoảng trắng đầu trong `command` (`"  echo hello"`) | Đổi `logLineRE` từ `exit=(-?\d+)\s?(.*)$` → `exit=(-?\d+)(?:\s+(.*))?$` | [commands.go](../internal/cli/commands.go) |
+| 2 | Shortcut mẫu `hello` tách thành 5 dòng dưới PowerShell | Bọc nháy kép chuỗi: `hello = 'echo "Xin chao, day la scli!"'` | [public.toml](../public.toml), [lifecycle.go](../internal/cli/lifecycle.go) |
+| 3 | `__complete completion` thiếu gợi ý `pwsh` | Thêm `"pwsh"` vào `completionCandidates` cho `completion` | [completion.go](../internal/cli/completion.go) |
+| 4 | `tutorial --basic/--all/-a --auto` in gợi ý bước `edit` ra `stderr` | Điều hướng `sandbox.err = a.out` trong các bước có `step.stdin` tự động (khôi phục sau mỗi lệnh) | [tutorial.go](../internal/cli/tutorial.go) |
+| 5 | `log -c` truncate `log.txt` về `0 byte` thay vì xóa hẳn file | Đổi sang `os.Remove(path)` (bỏ qua `os.ErrNotExist`) và cập nhật unit test `TestLogClearLimitAndExport` | [commands.go](../internal/cli/commands.go), [main_test.go](../internal/cli/main_test.go) |
 
 ---
 
