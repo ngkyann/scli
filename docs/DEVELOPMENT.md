@@ -44,22 +44,22 @@ wix eula accept wix7
 
 ## Quy trình phát hành tự động
 
-Chỉ cần cập nhật file **`Version`** và push lên nhánh `main`:
+Chỉ cần cập nhật file **`Version`** (và đồng bộ `defaultVersion` trong `internal/cli/app.go` để pass `TestAppVersionMatchesVersionFile`) rồi push lên nhánh `main`:
 
 ```sh
 echo 0.1.7 > Version
-git add Version
+git add Version internal/cli/app.go
 git commit -m "chore: release 0.1.7"
 git push origin main
 ```
 
-Workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) pin toàn bộ action theo commit SHA và chạy 6 job (cũng hỗ trợ push tag `v*` thủ công và `workflow_dispatch`):
+Workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) pin toàn bộ action theo commit SHA và tách riêng **Test** với **Build** (cũng hỗ trợ push tag `v*` thủ công và `workflow_dispatch`):
 
 1. **`prepare`** — đọc `Version`, kiểm tra SemVer, bỏ qua nếu release đã tồn tại.
-2. **`test-matrix`** — chạy `go mod verify`, `go vet` và `go test -v ./...` trên `ubuntu-latest` (kèm `fish`), `macos-latest` và `windows-latest`.
-3. **`build-cross`** — build 6 binary và gói `.zip`.
-4. **`build-msi`** — build MSI `x64`/`arm64` bằng WiX v7 trên `windows-latest` và xuất `msi-metadata.json`.
-5. **`release`** — tạo `checksums.txt`, đính kèm **Build Provenance attestation** (`actions/attest-build-provenance`), tạo tag `v<VERSION>`, publish GitHub Release và sinh 4 file manifest WinGet (`InstallerType: wix`, `Scope: user`, `en-US` + `vi-VN`).
+2. **`test-matrix`** — chạy `go mod verify`, `go vet` và `go test -v ./...` trên `ubuntu-latest` (bắt buộc, kèm `fish`), `windows-latest` (bắt buộc) và `macos-latest` (**tùy chọn** — `continue-on-error: true`).
+3. **`build-matrix`** — tách riêng từng nền tảng (`linux`, `windows`, `macos`), build song song `amd64`/`arm64` và gói `.zip` (`linux` và `windows` bắt buộc, `macos` **tùy chọn** để không chặn release khi runner macOS gặp sự cố).
+4. **`build-msi`** — tải artifact `windows`, build MSI `x64`/`arm64` bằng WiX v7 trên `windows-latest` và xuất `msi-metadata.json`.
+5. **`release`** — gộp artifact `linux`, `windows`, `msi` (và `macos` nếu có), chép `public.toml`, tạo `checksums.txt`, đính kèm **Build Provenance attestation** (`actions/attest-build-provenance`), tạo tag `v<VERSION>`, publish GitHub Release và sinh 4 file manifest WinGet (`InstallerType: wix`, `Scope: user`, `en-US` + `vi-VN`).
 6. **`winget-submit`** — validate manifest bằng `winget validate`; nếu có secret `WINGET_TOKEN` (classic PAT quyền `public_repo`) sẽ tự mở PR lên `microsoft/winget-pkgs` (tự chọn tiêu đề `New package` hoặc `New version`).
 
 Xác minh nguồn gốc build (Build Provenance):

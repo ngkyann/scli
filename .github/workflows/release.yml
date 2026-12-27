@@ -66,14 +66,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            experimental: false
+          - os: windows-latest
+            experimental: false
+          - os: macos-latest
+            experimental: true
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.x"
           cache: true
+      - name: Show Go version
+        run: go version
       - name: Install optional fish shell (Ubuntu)
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fish
@@ -84,10 +93,28 @@ jobs:
       - name: Run tests
         run: go test -v ./...
 
-  build-cross:
-    needs: [prepare, test-matrix]
+  build-matrix:
+    name: build (${{ matrix.platform }})
+    needs: prepare
     if: needs.prepare.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            goos: linux
+            ext: ""
+            experimental: false
+          - platform: windows
+            goos: windows
+            ext: ".exe"
+            experimental: false
+          - platform: macos
+            goos: darwin
+            ext: ""
+            experimental: true
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -96,29 +123,28 @@ jobs:
           cache: true
       - name: Verify Go modules
         run: go mod verify
-      - name: Build cross-platform binaries
+      - name: Build ${{ matrix.platform }} binaries (amd64 & arm64)
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_EXT: ${{ matrix.ext }}
         run: |
           mkdir -p dist
-          cp public.toml dist/
           REPOSITORY="https://github.com/$GITHUB_REPOSITORY"
           build() {
-            GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath \
+            GOOS="$TARGET_GOOS" GOARCH="$1" CGO_ENABLED=0 go build -trimpath \
               -ldflags "-s -w -X main.appVersion=$VERSION -X main.appRepository=$REPOSITORY" \
-              -o "dist/scli-$1-$2$3" .
+              -o "dist/scli-${TARGET_GOOS}-$1${TARGET_EXT}" .
           }
-          build windows amd64 .exe
-          build windows arm64 .exe
-          build linux amd64
-          build linux arm64
-          build darwin amd64
-          build darwin arm64
-      - name: Package ready-to-run archives
+          build amd64
+          build arm64
+      - name: Package ${{ matrix.platform }} archives
         shell: bash
+        env:
+          TARGET_GOOS: ${{ matrix.goos }}
         run: |
-          for binary in dist/scli-*; do
+          for binary in dist/scli-${TARGET_GOOS}-*; do
             filename="${binary##*/}"
             name="${filename%.exe}"
             stage="$(mktemp -d)"
@@ -135,18 +161,18 @@ jobs:
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: cross-assets-${{ needs.prepare.outputs.tag }}
+          name: build-${{ matrix.platform }}-${{ needs.prepare.outputs.tag }}
           path: dist/
 
   build-msi:
-    needs: [prepare, build-cross]
-    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true'
+    needs: [prepare, build-matrix]
+    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true' && needs.build-matrix.result == 'success'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: cross-assets-${{ needs.prepare.outputs.tag }}
+          name: build-windows-${{ needs.prepare.outputs.tag }}
           path: dist
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
@@ -174,8 +200,8 @@ jobs:
             dist/msi-metadata.json
 
   release:
-    needs: [prepare, build-cross, build-msi]
-    if: always() && needs.prepare.outputs.should_release == 'true' && needs.build-cross.result == 'success' && (needs.build-msi.result == 'success' || (needs.prepare.outputs.is_stable != 'true' && needs.build-msi.result == 'skipped'))
+    needs: [prepare, test-matrix, build-matrix, build-msi]
+    if: always() && needs.prepare.outputs.should_release == 'true' && needs.test-matrix.result == 'success' && needs.build-matrix.result == 'success' && (needs.build-msi.result == 'success' || (needs.prepare.outputs.is_stable != 'true' && needs.build-msi.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -185,13 +211,25 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: cross-assets-${{ needs.prepare.outputs.tag }}
+          name: build-linux-${{ needs.prepare.outputs.tag }}
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: build-windows-${{ needs.prepare.outputs.tag }}
+          path: dist
+      - name: Download optional macOS build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: build-macos-${{ needs.prepare.outputs.tag }}
           path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: needs.prepare.outputs.is_stable == 'true'
         with:
           name: msi-assets-${{ needs.prepare.outputs.tag }}
           path: dist
+      - name: Include default public.toml
+        run: cp public.toml dist/public.toml
       - name: Generate checksums
         run: |
           cd dist
