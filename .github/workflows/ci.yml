@@ -30,6 +30,15 @@ jobs:
       - name: Install fish shell (Ubuntu)
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fish
+      - name: Download Go modules (with retry)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            go mod download && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "go mod download failed (attempt $attempt); retrying in 5s..."
+            sleep 5
+          done
       - name: Verify Go modules
         run: go mod verify
       - name: Run go vet
