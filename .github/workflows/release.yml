@@ -388,29 +388,68 @@ jobs:
           }
           $dir = "winget/manifests/n/ngkyann/scli/$env:VERSION"
           $prTitle = "New version: ngkyann.scli version $env:VERSION"
+          $headers = @{
+            'Accept'               = 'application/vnd.github+json'
+            'User-Agent'           = 'scli-release'
+            'Authorization'        = "Bearer $env:WINGET_TOKEN"
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
           try {
-            $headers = @{
-              'Accept'        = 'application/vnd.github+json'
-              'User-Agent'    = 'scli-release'
-              'Authorization' = "Bearer $env:WINGET_TOKEN"
-            }
             $resp = Invoke-WebRequest -Uri 'https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/n/ngkyann/scli' -Method Get -Headers $headers -UseBasicParsing -ErrorAction Stop
             if ($resp.StatusCode -ne 200) {
               $prTitle = "New package: ngkyann.scli version $env:VERSION"
             }
           } catch {
-            if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 404) {
+            if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
               $prTitle = "New package: ngkyann.scli version $env:VERSION"
             } else {
               Write-Host "::warning::Could not check winget-pkgs package existence: $($_.Exception.Message)"
             }
           }
-          $env:WINGET_CREATE_GITHUB_TOKEN = $env:WINGET_TOKEN
+
+          $forkOwner = ''
           try {
-            & $wcPath submit --no-open --prtitle $prTitle $dir
-            if ($LASTEXITCODE -ne 0) {
-              throw "wingetcreate submit failed with exit code $LASTEXITCODE"
+            $me = Invoke-RestMethod -Uri 'https://api.github.com/user' -Method Get -Headers $headers -ErrorAction Stop
+            $forkOwner = [string]$me.login
+          } catch {
+            Write-Host "::warning::Could not resolve GitHub username for WINGET_TOKEN: $($_.Exception.Message)"
+          }
+          if ($forkOwner) {
+            try {
+              $syncBody = @{ branch = 'master' } | ConvertTo-Json -Compress
+              $syncResp = Invoke-RestMethod -Uri "https://api.github.com/repos/$forkOwner/winget-pkgs/merge-upstream" -Method Post -Headers $headers -ContentType 'application/json' -Body $syncBody -ErrorAction Stop
+              Write-Host "Fork sync ($forkOwner/winget-pkgs): $($syncResp.message)"
+            } catch {
+              $statusCode = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+              if ($statusCode -eq 404) {
+                Write-Host "Fork $forkOwner/winget-pkgs not found yet; wingetcreate will create it."
+              } elseif ($statusCode -eq 403 -or $statusCode -eq 409 -or $statusCode -eq 422) {
+                Write-Host "::warning::Could not auto-sync https://github.com/$forkOwner/winget-pkgs (HTTP $statusCode). Upstream likely modified .github/workflows/* (requires 'workflow' scope on WINGET_TOKEN) or the fork has conflicting commits. Sync manually via 'Sync fork -> Update branch'."
+              } else {
+                Write-Host "::warning::Could not auto-sync $forkOwner/winget-pkgs (HTTP $statusCode): $($_.Exception.Message)"
+              }
+            }
+          }
+
+          $env:WINGET_CREATE_GITHUB_TOKEN = $env:WINGET_TOKEN
+          $prevEAP = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            $submitLines = @(& $wcPath submit --no-open --prtitle $prTitle $dir 2>&1)
+            $submitExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevEAP
+            foreach ($line in $submitLines) {
+              Write-Host $line
+            }
+            if ($submitExit -ne 0) {
+              $combined = ($submitLines | ForEach-Object { [string]$_ }) -join "`n"
+              if ($combined -match 'could not be synced with the upstream commits') {
+                $forkUrl = if ($forkOwner) { "https://github.com/$forkOwner/winget-pkgs" } else { "your winget-pkgs fork" }
+                Write-Host "::error::wingetcreate could not sync $forkUrl with microsoft/winget-pkgs. Click 'Sync fork -> Update branch' at $forkUrl (or grant 'workflow' scope to WINGET_TOKEN if upstream changed .github/workflows/*), then re-run failed jobs."
+              }
+              throw "wingetcreate submit failed with exit code $submitExit"
             }
           } finally {
+            $ErrorActionPreference = $prevEAP
             Remove-Item Env:WINGET_CREATE_GITHUB_TOKEN -ErrorAction SilentlyContinue
           }
