@@ -109,14 +109,32 @@ func (a *app) initPrivate(args []string) int {
 		fmt.Fprintf(a.err, "Không kiểm tra được .scli/: %v\n", err)
 		return 2
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			fmt.Fprintln(a.err, `Thư mục .scli/ đã tồn tại; dùng "scli -p edit <key>" hoặc "scli -p list -e" để sửa.`)
+			return 2
+		}
 		fmt.Fprintf(a.err, "Không tạo được .scli/: %v\n", err)
 		return 2
 	}
 	path := filepath.Join(dir, "private.toml")
 	initial := "# Private shortcuts for this project (project-scoped, not encrypted).\n" +
 		"# Do not store passwords, tokens, or API keys directly; use ${ENV_VAR} or {*secret}.\n"
-	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		_ = os.Remove(dir)
+		fmt.Fprintf(a.err, "Không tạo được private.toml: %v\n", err)
+		return 2
+	}
+	if _, err := f.WriteString(initial); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		_ = os.Remove(dir)
+		fmt.Fprintf(a.err, "Không tạo được private.toml: %v\n", err)
+		return 2
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
 		_ = os.Remove(dir)
 		fmt.Fprintf(a.err, "Không tạo được private.toml: %v\n", err)
 		return 2

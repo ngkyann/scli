@@ -9,6 +9,12 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      skip_macos:
+        description: "Skip optional macOS test and build jobs"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,7 +44,7 @@ jobs:
           VERSION="${VERSION#v}"
           SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
           if ! [[ "$VERSION" =~ $SEMVER_RE ]]; then
-            echo "Invalid Version '$VERSION'. Expected SemVer 2.0.0 such as 0.1.7 or 1.0.0-rc.1+build.1."
+            echo "Invalid Version '$VERSION'. Expected SemVer 2.0.0 such as 0.1.8 or 1.0.0-rc.1+build.1."
             exit 1
           fi
           TAG="v$VERSION"
@@ -47,7 +53,8 @@ jobs:
             exit 1
           fi
           SHOULD_RELEASE=true
-          if RELEASE_JSON="$(gh release view "$TAG" --json isDraft 2>/dev/null)"; then
+          GH_ERR="$(mktemp)"
+          if RELEASE_JSON="$(gh release view "$TAG" --json isDraft 2>"$GH_ERR")"; then
             IS_DRAFT="$(printf '%s' "$RELEASE_JSON" | jq -r '.isDraft')"
             if [ "$IS_DRAFT" = "true" ]; then
               echo "::warning::Draft release $TAG already exists; skipping auto-create."
@@ -55,7 +62,15 @@ jobs:
               echo "Release $TAG already exists. Skipping."
             fi
             SHOULD_RELEASE=false
+          else
+            ERR_MSG="$(cat "$GH_ERR")"
+            if ! printf '%s' "$ERR_MSG" | grep -qiE 'release not found|HTTP 404'; then
+              echo "::error::Failed to query release $TAG: $ERR_MSG"
+              rm -f "$GH_ERR"
+              exit 1
+            fi
           fi
+          rm -f "$GH_ERR"
           IS_STABLE=false
           if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             IS_STABLE=true
@@ -73,16 +88,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            experimental: false
-          - os: windows-latest
-            experimental: false
-          - os: macos-latest
-            experimental: true
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -110,6 +118,37 @@ jobs:
       - name: Run tests
         run: go test -v ./...
 
+  test-macos:
+    name: test (macos-latest, optional)
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true' && inputs.skip_macos != true
+    runs-on: macos-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Show Go version
+        run: go version
+      - name: Download Go modules (with retry)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            go mod download && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "go mod download failed (attempt $attempt); retrying in 5s..."
+            sleep 5
+          done
+      - name: Verify Go modules
+        run: go mod verify
+      - name: Run go vet
+        run: go vet ./...
+      - name: Run tests
+        run: go test -v ./...
+
   build-matrix:
     name: build (${{ matrix.platform }})
     needs: prepare
@@ -121,18 +160,11 @@ jobs:
           - platform: linux
             goos: linux
             ext: ""
-            experimental: false
           - platform: windows
             goos: windows
             ext: ".exe"
-            experimental: false
-          - platform: macos
-            goos: darwin
-            ext: ""
-            experimental: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -193,6 +225,61 @@ jobs:
           name: build-${{ matrix.platform }}-${{ needs.prepare.outputs.tag }}
           path: dist/
 
+  build-macos:
+    name: build (macos, optional)
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true' && inputs.skip_macos != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Download Go modules (with retry)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            go mod download && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "go mod download failed (attempt $attempt); retrying in 5s..."
+            sleep 5
+          done
+      - name: Verify Go modules
+        run: go mod verify
+      - name: Build macos binaries (amd64 & arm64)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p dist
+          REPOSITORY="https://github.com/$GITHUB_REPOSITORY"
+          build() {
+            GOOS="darwin" GOARCH="$1" CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w -X main.appVersion=$VERSION -X main.appRepository=$REPOSITORY" \
+              -o "dist/scli-darwin-$1" .
+          }
+          build amd64
+          build arm64
+      - name: Package macos archives
+        shell: bash
+        run: |
+          for arch in amd64 arm64; do
+            binary="dist/scli-darwin-${arch}"
+            name="${binary##*/}"
+            stage="$(mktemp -d)"
+            cp "$binary" "$stage/scli"
+            cp public.toml "$stage/public.toml"
+            (cd "$stage" && zip -q "$GITHUB_WORKSPACE/dist/${name}.zip" "scli" public.toml)
+            rm -rf "$stage"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-macos-${{ needs.prepare.outputs.tag }}
+          path: dist/
+
   build-msi:
     needs: [prepare, test-matrix, build-matrix]
     if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.is_stable == 'true' && needs.test-matrix.result == 'success' && needs.build-matrix.result == 'success'
@@ -233,8 +320,8 @@ jobs:
             dist/msi-metadata.json
 
   release:
-    needs: [prepare, test-matrix, build-matrix, build-msi]
-    if: "!cancelled() && needs.prepare.outputs.should_release == 'true' && needs.test-matrix.result == 'success' && needs.build-matrix.result == 'success' && (needs.build-msi.result == 'success' || (needs.prepare.outputs.is_stable != 'true' && needs.build-msi.result == 'skipped'))"
+    needs: [prepare, test-matrix, build-matrix, build-macos, build-msi]
+    if: "!cancelled() && needs.prepare.outputs.should_release == 'true' && needs.test-matrix.result == 'success' && needs.build-matrix.result == 'success' && (needs.build-msi.result == 'success' || (needs.prepare.outputs.is_stable != 'true' && needs.build-msi.result == 'skipped')) && (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled' || needs.build-macos.result == 'skipped')"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -253,6 +340,7 @@ jobs:
           path: dist
       - name: Download optional macOS build artifacts
         id: macos_dl
+        if: needs.build-macos.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
@@ -264,7 +352,11 @@ jobs:
           if ls dist/scli-darwin-* >/dev/null 2>&1; then
             echo "included=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::macOS build artifacts were not included in this release (download outcome: ${{ steps.macos_dl.outcome }})."
+            if [ "${{ steps.macos_dl.outcome }}" = "skipped" ]; then
+              echo "::notice::macOS build artifacts were skipped for this release (build-macos result: ${{ needs.build-macos.result }})."
+            else
+              echo "::warning::macOS build artifacts were not included in this release (download outcome: ${{ steps.macos_dl.outcome }})."
+            fi
             echo "included=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -82,6 +82,9 @@ func readWindowsUserPath() (raw string, valType uint32, err error) {
 		return "", regExpandSZ, syscall.Errno(r)
 	}
 	if dataLen == 0 {
+		if valType != 0 && valType != regSZ && valType != regExpandSZ {
+			return "", valType, fmt.Errorf("kiểu giá trị Registry Path không được hỗ trợ (%d)", valType)
+		}
 		if valType == 0 {
 			valType = regExpandSZ
 		}

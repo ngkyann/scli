@@ -51,7 +51,7 @@
       </Component>
 
       <!-- Preserve user-edited public.toml from prior portable installs, upgrades, and uninstalls. -->
-      <Component Id="PublicConfig" Guid="A1B7F865-CCB2-4633-A198-A70BE8C38397" NeverOverwrite="yes" Permanent="yes" Condition="NOT EXISTING_PUBLIC_TOML">
+      <Component Id="PublicConfig" Guid="A1B7F865-CCB2-4633-A198-A70BE8C38397" Permanent="yes" Condition="NOT EXISTING_PUBLIC_TOML">
         <File Id="PublicToml" Source="$(PublicTomlPath)" Name="public.toml" />
         <RegistryValue
             Root="HKCU"

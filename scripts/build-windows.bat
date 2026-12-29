@@ -10,7 +10,16 @@ if not "%SCLI_VERSION%"=="" (
 ) else (
   for /f "usebackq delims=" %%V in ("Version") do set "BUILD_VERSION=%%V"
 )
+for /f "tokens=*" %%T in ("%BUILD_VERSION%") do set "BUILD_VERSION=%%T"
+if "%BUILD_VERSION%"=="" (
+  echo Invalid empty version. >&2
+  exit /b 1
+)
 if /i "%BUILD_VERSION:~0,1%"=="v" set "BUILD_VERSION=%BUILD_VERSION:~1%"
+if "%BUILD_VERSION%"=="" (
+  echo Invalid version. >&2
+  exit /b 1
+)
 
 set "REPOSITORY=%SCLI_REPOSITORY_URL%"
 if "%REPOSITORY%"=="" set "REPOSITORY=%SCLI_REPOSITORY%"

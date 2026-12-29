@@ -57,9 +57,9 @@ Từ `0.1.4`, SCLI tách bạch **dữ liệu** (mặc định, tự quote/escap
 | `{*name}` / `{secret:name}` | **Nhạy cảm:** quote theo shell, nhập ẩn trên TTY, tự ẩn `***` trong log, `-s`, `-t`, `--help`, `which`, `list -v`/`--json` và thông báo lỗi |
 | `{!*name}` / `{*!name}` / `{raw:secret:name}` / `{secret:raw:name}` | **Raw + Nhạy cảm:** chèn nguyên bản khi chạy và ẩn `***` ở mọi đầu ra |
 | `${ENV_VAR}` | Biến môi trường của shell, được giữ nguyên để shell tự mở rộng |
-| `NUM(1180)` | **Input wrapper** ép kiểu số (hỗ trợ dấu phẩy thập phân `12,9` → `12.9`, không dùng dấu phẩy phân cách hàng nghìn như `1,000`; từ chối `NaN`, `Inf`, `_`, hex float `0x...p...`) |
+| `NUM(1180)` | **Input wrapper** ép kiểu số (hỗ trợ dấu phẩy thập phân `12,9` → `12.9`, không dùng dấu phẩy phân cách hàng nghìn như `1,000`; từ chối `NaN`, `Inf` và chuỗi chứa `_`, `x`/`X`, `p`/`P`) |
 | `STR(text)` | **Input wrapper** giữ nguyên chuỗi bên trong |
-| `SECRET(value)` | **Input wrapper** giữ nguyên chuỗi khi chạy; che `***` ở `-t`/runtime log và che `SECRET(***)` ở `-s`/`--help`/`which`/`list` *(không tự unwrap nếu viết trực tiếp làm văn bản lệnh ngoài placeholder)* |
+| `SECRET(value)` | **Input wrapper** giữ nguyên chuỗi khi chạy; `***` áp dụng cho giá trị/mặc định của placeholder secret trong `-t`/runtime log, còn chuỗi `SECRET(...)` tĩnh ngoài placeholder hiển thị dạng `SECRET(***)` ở mọi đầu ra *(không tự unwrap ngoài placeholder)* |
 
 ---
 

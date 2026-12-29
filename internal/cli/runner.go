@@ -41,6 +41,7 @@ const (
 	ctxDoubleQuote
 	ctxSingleQuote
 	ctxAnsiCQuote
+	ctxPSHereSingle
 )
 
 var (
@@ -272,7 +273,8 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 	if shouldLog {
 		a.logRecord(selected, status, key, exitCode, logCommand)
 	}
-	if runErr != nil && (exitCode == 127 || exitCode == 2) {
+	var exitErr *exec.ExitError
+	if runErr != nil && !errors.As(runErr, &exitErr) {
 		fmt.Fprintf(a.err, "Không khởi chạy được shell: %v\n", runErr)
 	}
 	return exitCode
@@ -486,6 +488,10 @@ func placeholderSummaries(command string) []string {
 		if idx, exists := seen[p.name]; exists {
 			items[idx].raw = items[idx].raw || p.raw
 			items[idx].secret = items[idx].secret || p.secret
+			if !items[idx].hasDef && p.hasDef {
+				items[idx].def = p.def
+				items[idx].hasDef = true
+			}
 			continue
 		}
 		seen[p.name] = len(items)
@@ -679,11 +685,21 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 			ctx, nuRawHashes, nuInterp := placeholderQuoteContextFull(command, p.start, fam)
 			var err error
 			if fam == shellNu && ctx == ctxSingleQuote {
-				formatted, err = formatNuSingleValue(val, nuRawHashes)
+				formatted, err = formatNuSingleValue(val, nuRawHashes, nuInterp)
 			} else if fam == shellNu && ctx == ctxDoubleQuote && nuInterp {
 				formatted = escapeNuDoubleInterpContent(val)
+			} else if fam == shellPowerShell && ctx == ctxPSHereSingle {
+				if strings.Contains(val, "\n'@") || strings.Contains(val, "\r'@") || (strings.HasPrefix(val, "'@") && (p.start == 0 || command[p.start-1] == '\n' || command[p.start-1] == '\r')) {
+					err = errors.New("PowerShell single-quoted here-string không thể chứa '@ ở đầu dòng")
+				} else {
+					formatted = val
+				}
 			} else if fam == shellCMD && ctx == ctxDoubleQuote {
-				nextNeedsDoubleBS := p.end >= len(command) || command[p.end] == '"' || command[p.end] == '\\'
+				k := p.end
+				for k < len(command) && command[k] == '\\' {
+					k++
+				}
+				nextNeedsDoubleBS := k >= len(command) || command[k] == '"' || command[k] == '{'
 				if strings.ContainsAny(val, "\r\n") {
 					err = errors.New("CMD không hỗ trợ ký tự xuống dòng trong placeholder dữ liệu (dùng {!ten} nếu chủ đích chạy raw)")
 				} else if strings.ContainsRune(val, '\x00') {
@@ -797,7 +813,7 @@ func placeholderQuoteContext(command string, pos int, fam shellFamily) quoteCont
 	return ctx
 }
 
-func formatNuSingleValue(val string, rawHashes int) (string, error) {
+func formatNuSingleValue(val string, rawHashes int, nuInterp bool) (string, error) {
 	if strings.ContainsRune(val, '\x00') {
 		return "", errors.New("giá trị chứa ký tự NUL không hợp lệ")
 	}
@@ -807,6 +823,9 @@ func formatNuSingleValue(val string, rawHashes int) (string, error) {
 			return "", fmt.Errorf("Nushell raw string chứa delimiter đóng %s", closer)
 		}
 		return val, nil
+	}
+	if nuInterp && strings.ContainsRune(val, '(') {
+		return "", errors.New("Nushell $'...' nội suy không cho phép dấu '(' trong placeholder dữ liệu; hãy đặt placeholder ngoài $'...' hoặc dùng $\"...\"")
 	}
 	if strings.ContainsRune(val, '\'') {
 		return "", errors.New("Nushell single-quoted string không hỗ trợ thoát dấu '; dùng placeholder ngoài '...'")
@@ -969,7 +988,7 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 			}
 		}
 		if inHereSingle {
-			return ctxSingleQuote, 0, false
+			return ctxPSHereSingle, 0, false
 		}
 		if inHereDouble {
 			return ctxDoubleQuote, 0, false
@@ -1107,7 +1126,7 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 					}
 					continue
 				}
-				if fam == shellPOSIX && c == '$' && i+1 < len(prefix) && prefix[i+1] == '\'' {
+				if fam == shellPOSIX && c == '$' && i+1 < len(prefix) && prefix[i+1] == '\'' && !isPrecededByOddDollar(prefix, i) {
 					inAnsiC = true
 					i++
 					continue
@@ -1208,6 +1227,11 @@ func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, er
 		return quoteCMD(val), nil
 	case shellPowerShell:
 		switch ctx {
+		case ctxPSHereSingle:
+			if strings.Contains(val, "\n'@") || strings.Contains(val, "\r'@") {
+				return "", errors.New("PowerShell single-quoted here-string không thể chứa '@ ở đầu dòng")
+			}
+			return val, nil
 		case ctxSingleQuote:
 			return escapePowerShellSingleContent(val), nil
 		case ctxDoubleQuote:
@@ -1233,7 +1257,7 @@ func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, er
 	case shellNu:
 		switch ctx {
 		case ctxSingleQuote:
-			return formatNuSingleValue(val, 0)
+			return formatNuSingleValue(val, 0, false)
 		case ctxDoubleQuote:
 			return escapeNuDoubleContent(val), nil
 		default:

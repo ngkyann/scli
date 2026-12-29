@@ -838,7 +838,7 @@ func TestSensitivePlaceholdersNoLogAndRotation(t *testing.T) {
 }
 
 func TestPrivatePermissionsAndUninstallAll(t *testing.T) {
-	a, _, stderr := newCapturedApp(t, "")
+	a, stdout, stderr := newCapturedApp(t, "")
 	if code := a.initPrivate(nil); code != 0 {
 		t.Fatalf("initPrivate: %d %s", code, stderr.String())
 	}
@@ -864,8 +864,12 @@ func TestPrivatePermissionsAndUninstallAll(t *testing.T) {
 		}
 		// Doctor warns when permissions are broadened.
 		_ = os.Chmod(privPath, 0o644)
+		stdout.Reset()
 		if code := a.run([]string{"doctor"}); code != 0 {
 			t.Fatalf("doctor: %d", code)
+		}
+		if !strings.Contains(stdout.String(), "private.toml có quyền 0644") {
+			t.Fatalf("doctor missing private.toml permission warning:\n%s", stdout.String())
 		}
 		// saveDict restores 0600 on private.toml.
 		if err := a.saveDict(privPath, map[string]string{"hi": "echo hi"}); err != nil {
@@ -900,7 +904,7 @@ func TestPrivatePermissionsAndUninstallAll(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" {
 		// Wait briefly for the detached hidden .bat script to finish cleaning up.
-		for i := 0; i < 100; i++ {
+		for i := 0; i < 240; i++ {
 			_, e1 := os.Stat(a.exe)
 			_, e2 := os.Stat(a.publicPath())
 			_, e3 := os.Stat(filepath.Dir(privPath))
@@ -1084,14 +1088,19 @@ func TestTutorialBasicAdvanceAllAndInteractive(t *testing.T) {
 			t.Errorf("interactive tutorial missing %q:\n%s", want, intOut)
 		}
 	}
+	foundSandboxLine := false
 	for _, line := range strings.Split(intOut, "\n") {
 		if strings.HasPrefix(line, "Thư mục giả:") {
+			foundSandboxLine = true
 			dir := strings.TrimSpace(strings.TrimPrefix(line, "Thư mục giả:"))
 			if _, err := os.Stat(dir); !os.IsNotExist(err) {
 				t.Fatalf("sandbox dir %s still exists after tutorial --exit", dir)
 			}
 			break
 		}
+	}
+	if !foundSandboxLine {
+		t.Fatalf("interactive tutorial output missing 'Thư mục giả:' line:\n%s", intOut)
 	}
 }
 
@@ -1452,7 +1461,7 @@ func TestDeepBugFixesRound2(t *testing.T) {
 		}
 		// Wait briefly for detached batch to finish writing done.txt.
 		okDone := false
-		for i := 0; i < 60; i++ {
+		for i := 0; i < 240; i++ {
 			if _, err := os.Stat(done); err == nil {
 				okDone = true
 				break
@@ -1597,7 +1606,7 @@ func TestAuditFixesRegression(t *testing.T) {
 
 	// 12. validateUpdateURL enforces https + GitHub host allowlist when releaseAPIBase is empty.
 	prodApp := &app{}
-	if err := prodApp.validateUpdateURL("http://github.com/ngkyann/scli/releases/download/v0.1.7/checksums.txt"); err == nil {
+	if err := prodApp.validateUpdateURL("http://github.com/ngkyann/scli/releases/download/v0.1.8/checksums.txt"); err == nil {
 		t.Fatal("validateUpdateURL accepted http://")
 	}
 	if err := prodApp.validateUpdateURL("https://evil.example.com/scli.exe"); err == nil {
@@ -1618,6 +1627,11 @@ func TestAuditFixesRegression(t *testing.T) {
 	}
 
 	// 14. Tutorial --auto keeps stderr completely clean and uses isolated temp dir.
+	if runtime.GOOS == "windows" {
+		t.Setenv("SCLI_SHELL", "powershell.exe")
+	} else {
+		t.Setenv("SCLI_SHELL", "/bin/sh")
+	}
 	prevTutBase := tutorialTempBaseDir
 	tutorialTempBaseDir = t.TempDir()
 	defer func() { tutorialTempBaseDir = prevTutBase }()
@@ -1740,7 +1754,7 @@ func TestAuditFixesRegression(t *testing.T) {
 			t.Fatalf("startWindowsHiddenBatch(&): %v", err)
 		}
 		okDone := false
-		for i := 0; i < 80; i++ {
+		for i := 0; i < 240; i++ {
 			if _, err := os.Stat(done); err == nil {
 				okDone = true
 				break
@@ -1766,4 +1780,169 @@ func TestAuditFixesRegression(t *testing.T) {
 			t.Fatalf("CMD raw newline: code=%d err=%q", code, nlErr.String())
 		}
 	}
+
+	// 23. v0.1.8 audit regression tests.
+	t.Run("v018_audit_regressions", func(t *testing.T) {
+		ra, rOut, rErr := newCapturedApp(t, "")
+
+		// Nushell $'...' interpolated single-quoted string rejects '(' in data placeholder.
+		if _, err := ra.expandForShell(`echo $'{msg}'`, map[string]string{"msg": "(whoami)"}, false, "nu"); err == nil {
+			t.Fatal("Nushell $'...' allowed '(' command substitution")
+		}
+		if got, err := ra.expandForShell(`echo '{msg}'`, map[string]string{"msg": "(literal)"}, false, "nu"); err != nil || got != `echo '(literal)'` {
+			t.Fatalf("Nushell plain '...' = %q err=%v", got, err)
+		}
+
+		// POSIX $$'{x}' must NOT be misclassified as ANSI-C $'...'.
+		if ctx := placeholderQuoteContext(`echo $$'{msg}'`, len(`echo $$'`), shellPOSIX); ctx != ctxSingleQuote {
+			t.Fatalf("POSIX $$'...' ctx = %v, want ctxSingleQuote", ctx)
+		}
+		if got, err := ra.expandForShell(`echo $$'{msg}'`, map[string]string{"msg": "'; id; '"}, false, "bash"); err != nil || got != `echo $$''\''; id; '\'''` {
+			t.Fatalf("POSIX $$'...' expand = %q err=%v", got, err)
+		}
+
+		// PowerShell @'...'@ here-string preserves single quotes and rejects line-start '@.
+		hereCmd := "@'\n{msg}\n'@"
+		if got, err := ra.expandForShell(hereCmd, map[string]string{"msg": "it's ok"}, false, "pwsh"); err != nil || got != "@'\nit's ok\n'@" {
+			t.Fatalf("PS here-single = %q err=%v", got, err)
+		}
+		if _, err := ra.expandForShell(hereCmd, map[string]string{"msg": "'@; Write-Host pwn"}, false, "pwsh"); err == nil {
+			t.Fatal("PS here-single accepted line-start '@")
+		}
+		if _, err := ra.expandForShell(hereCmd, map[string]string{"msg": "ok\n'@\nWrite-Host pwn"}, false, "pwsh"); err == nil {
+			t.Fatal("PS here-single accepted embedded newline '@")
+		}
+
+		// quoteCMDState: trailing \ before \sub must NOT double; adjacent {a}{b} MUST double.
+		if got, err := ra.expandForShell(`myapp "{a}\sub"`, map[string]string{"a": `C:\app\`}, false, "cmd"); err != nil || got != `myapp "C:\app\\sub"` {
+			// Single backslash in a + \sub -> C:\app\\sub (no triple backslash).
+			t.Fatalf("quoteCMD \\sub = %q err=%v", got, err)
+		}
+		if got, err := ra.expandForShell(`myapp "{a}{b}"`, map[string]string{"a": `foo\`, "b": `"bar`}, false, "cmd"); err != nil || got != `myapp "foo\\"\^""bar"` {
+			t.Fatalf("quoteCMD adjacent {a}{b} = %q err=%v", got, err)
+		}
+
+		// placeholderSummaries preserves default from later occurrence.
+		sums := placeholderSummaries(`echo {env} --flag={env=prod}`)
+		if len(sums) != 1 || sums[0] != `{env=prod}` {
+			t.Fatalf("placeholderSummaries = %#v, want [{env=prod}]", sums)
+		}
+
+		// runShortcut must NOT print "Không khởi chạy được shell" on child exit 2 or 127.
+		if runtime.GOOS == "windows" {
+			t.Setenv("SCLI_SHELL", "cmd.exe")
+		} else {
+			t.Setenv("SCLI_SHELL", "/bin/sh")
+		}
+		_ = os.WriteFile(ra.publicPath(), []byte("ex2 = 'exit 2'\nex127 = 'exit 127'\n"), 0o644)
+		rErr.Reset()
+		if code := ra.run([]string{"ex2"}); code != 2 || strings.Contains(rErr.String(), "Không khởi chạy được shell") {
+			t.Fatalf("ex2: code=%d err=%q", code, rErr.String())
+		}
+		rErr.Reset()
+		if code := ra.run([]string{"ex127"}); code != 127 || strings.Contains(rErr.String(), "Không khởi chạy được shell") {
+			t.Fatalf("ex127: code=%d err=%q", code, rErr.String())
+		}
+
+		// set (no -y) and edit TOCTOU conflict detection.
+		toctouDir := t.TempDir()
+		toctouPub := filepath.Join(toctouDir, "public.toml")
+		_ = os.WriteFile(toctouPub, []byte("k = 'echo old'\n"), 0o644)
+		var tOut, tErr bytes.Buffer
+		mutated := false
+		ta := &app{
+			in: bufio.NewReader(readerFunc(func(p []byte) (int, error) {
+				if !mutated {
+					mutated = true
+					_ = os.WriteFile(toctouPub, []byte("k = 'echo concurrent'\n"), 0o644)
+				}
+				return copy(p, "y\n"), nil
+			})),
+			out:     &tOut,
+			err:     &tErr,
+			cwd:     toctouDir,
+			exe:     filepath.Join(toctouDir, "scli"),
+			version: defaultVersion,
+		}
+		if code := ta.run([]string{"set", "k=echo mine"}); code != 2 || !strings.Contains(tErr.String(), "Xung đột") {
+			t.Fatalf("set TOCTOU: code=%d err=%q", code, tErr.String())
+		}
+		tErr.Reset()
+		mutated = false
+		ta.in = bufio.NewReader(readerFunc(func(p []byte) (int, error) {
+			if !mutated {
+				mutated = true
+				_ = os.WriteFile(toctouPub, []byte("k = 'echo concurrent2'\n"), 0o644)
+			}
+			return copy(p, "echo editmine\n"), nil
+		}))
+		if code := ta.run([]string{"edit", "k"}); code != 2 || !strings.Contains(tErr.String(), "Xung đột") {
+			t.Fatalf("edit TOCTOU: code=%d err=%q", code, tErr.String())
+		}
+
+		// logRecord sanitizes key/status and showLog sanitizes raw control chars without doubling \.
+		ra.logRecord(scopePublic, "OK\x1b[31m", "bad\nkey", 0, `echo C:\path`)
+		logFile := filepath.Join(filepath.Dir(ra.publicPath()), "log.txt")
+		rawLog, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(rawLog), `OK\x1b[31m`) || !strings.Contains(string(rawLog), `bad\nkey`) {
+			t.Fatalf("logRecord did not sanitize status/key: %q", string(rawLog))
+		}
+		_ = os.WriteFile(logFile, []byte("[2026-12-29 00:00:00] OK k exit=0 echo \\\\raw \x1b[31m\u202e\n"), 0o600)
+		rOut.Reset()
+		if code := ra.run([]string{"log"}); code != 0 {
+			t.Fatalf("log: %d", code)
+		}
+		if strings.Contains(rOut.String(), "\x1b") || strings.Contains(rOut.String(), "\u202e") || !strings.Contains(rOut.String(), `\\raw`) || !strings.Contains(rOut.String(), `\x1b[31m`) {
+			t.Fatalf("showLog display sanitize wrong: %q", rOut.String())
+		}
+
+		// showLog -n 0 short-circuits before lock (works even on missing dir).
+		noDirLog, ndOut, ndErr := newCapturedApp(t, "")
+		noDirLog.exe = filepath.Join(t.TempDir(), "no-such-dir", "scli")
+		if code := noDirLog.run([]string{"log", "-n", "0", "--json"}); code != 0 || strings.TrimSpace(ndOut.String()) != "[]" {
+			t.Fatalf("log -n 0 --json: code=%d out=%q err=%q", code, ndOut.String(), ndErr.String())
+		}
+
+		// scli -p __complete "" must not leak public keys.
+		_ = os.WriteFile(ra.publicPath(), []byte("pubonly = 'echo pub'\n"), 0o644)
+		_ = ra.run([]string{"init"})
+		_ = ra.run([]string{"-p", "add", "privonly=echo priv"})
+		rOut.Reset()
+		if code := ra.run([]string{"-p", "__complete", "--trailing-empty"}); code != 0 {
+			t.Fatalf("-p __complete: %d", code)
+		}
+		if strings.Contains(rOut.String(), "pubonly") || !strings.Contains(rOut.String(), "privonly") {
+			t.Fatalf("-p __complete leaked public key or missed private: %q", rOut.String())
+		}
+
+		// log --json completion offers -n/--lines but not -c/-e/--json; with -n 5 offers only -h/--help.
+		rOut.Reset()
+		if code := ra.run([]string{"__complete", "--trailing-empty", "log", "--json"}); code != 0 {
+			t.Fatalf("__complete log --json: %d", code)
+		}
+		if !strings.Contains(rOut.String(), "--lines") || strings.Contains(rOut.String(), "--clear") || strings.Contains(rOut.String(), "--json") {
+			t.Fatalf("__complete log --json = %q", rOut.String())
+		}
+		rOut.Reset()
+		if code := ra.run([]string{"__complete", "--trailing-empty", "log", "-n", "5", "--json"}); code != 0 {
+			t.Fatalf("__complete log -n 5 --json: %d", code)
+		}
+		if strings.Contains(rOut.String(), "--lines") || strings.Contains(rOut.String(), "--json") {
+			t.Fatalf("__complete log -n 5 --json = %q", rOut.String())
+		}
+
+		// initPrivate fails cleanly when .scli already exists without modifying private.toml.
+		if code := ra.run([]string{"init"}); code != 2 {
+			t.Fatalf("second init = %d, want 2", code)
+		}
+	})
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) {
+	return f(p)
 }

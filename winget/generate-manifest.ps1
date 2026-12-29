@@ -19,7 +19,7 @@ if (-not $Version) {
 }
 $Version = $Version.Trim().TrimStart([char]0xFEFF) -replace '^v', ''
 if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
-    throw "Invalid version '$Version'. Expected semantic version such as 0.1.7 (no leading zeros)."
+    throw "Invalid version '$Version'. Expected semantic version such as 0.1.8 (no leading zeros)."
 }
 
 $RepoUrl = 'https://github.com/ngkyann/scli'
@@ -127,10 +127,13 @@ try {
         }
         $X64MetaSha = ([string]$msiMeta.installers.x64.sha256).ToUpperInvariant()
         $Arm64MetaSha = ([string]$msiMeta.installers.arm64.sha256).ToUpperInvariant()
-        if ($X64MetaSha -and $X64Sha -ne $X64MetaSha) {
+        if (-not $X64MetaSha -or -not $Arm64MetaSha) {
+            throw "msi-metadata.json is missing sha256 for x64 or arm64 installer."
+        }
+        if ($X64Sha -ne $X64MetaSha) {
             throw "x64 MSI SHA256 mismatch between checksums.txt ($X64Sha) and msi-metadata.json ($X64MetaSha)."
         }
-        if ($Arm64MetaSha -and $Arm64Sha -ne $Arm64MetaSha) {
+        if ($Arm64Sha -ne $Arm64MetaSha) {
             throw "arm64 MSI SHA256 mismatch between checksums.txt ($Arm64Sha) and msi-metadata.json ($Arm64MetaSha)."
         }
         if ($X64Sha -notmatch '^[0-9A-F]{64}$' -or $Arm64Sha -notmatch '^[0-9A-F]{64}$') {

@@ -16,7 +16,7 @@ if (-not $Version) {
 }
 $Version = $Version.Trim().TrimStart([char]0xFEFF) -replace '^v', ''
 if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
-    throw "Invalid version '$Version'. Expected semantic version such as 0.1.7 (no leading zeros)."
+    throw "Invalid version '$Version'. Expected semantic version such as 0.1.8 (no leading zeros)."
 }
 
 $ManifestDir = Join-Path $RepoRoot "winget/manifests/n/ngkyann/scli/$Version"

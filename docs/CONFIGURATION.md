@@ -62,7 +62,7 @@ $env:SCLI_EDITOR = "code --wait"
 | `EDITOR` | Fallback khi chưa đặt `SCLI_EDITOR` |
 | `NO_COLOR` / `SCLI_NO_COLOR` | Tắt màu ANSI |
 | `TERM=dumb` | Tắt màu ANSI (không phân biệt hoa thường) |
-| `FORCE_COLOR` | Chỉ trên Windows: ép bật màu ANSI trên TTY (`0` hoặc `false` để tắt) |
+| `FORCE_COLOR` | Chỉ trên Windows: ép bật màu ANSI trên TTY (`0` hoặc `false` để tắt; vẫn bị ghi đè bởi `NO_COLOR`/`SCLI_NO_COLOR`/`TERM=dumb`) |
 | `SCLI_LOG_MAX_BYTES` | Ngưỡng xoay vòng file log (mặc định `1048576` = 1 MiB) |
 | `SCLI_LOG_MAX_BACKUPS` | Số bản sao lưu tối đa khi xoay vòng (mặc định `3`) |
 | `GITHUB_TOKEN` | Tránh rate limit GitHub API khi chạy `scli update` |

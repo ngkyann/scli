@@ -82,7 +82,7 @@ func (a *app) tutorial(args []string) int {
 		case "--exit":
 			exitOnly = true
 		default:
-			fmt.Fprintf(a.err, "Tham số tutorial không hợp lệ: %s\nCú pháp: scli tutorial [--basic|--advance|--advanced|--all|-a|--exit] [--auto|--no-pause|-i|--interactive]\n", arg)
+			fmt.Fprintf(a.err, "Tham số tutorial không hợp lệ: %s\nCú pháp: scli tutorial [--basic|--advance|--advanced|--all|-a|--exit] [--auto|--no-pause|-i|--interactive]\n", sanitizeTerminalText(arg))
 			return 2
 		}
 	}
@@ -270,9 +270,16 @@ func isTutorialPIDAlive(pidFile string) (alive bool, permDenied bool) {
 	if runtime.GOOS == "windows" {
 		// On Windows, FindProcess succeeds for exited PIDs; signal 0 is unsupported.
 		// Treat a valid snapshot lookup as authoritative when available.
-		return isWindowsPIDAlive(pid), false
+		return isWindowsPIDAlive(pid)
 	}
-	return proc.Signal(syscall.Signal(0)) == nil, false
+	sigErr := proc.Signal(syscall.Signal(0))
+	if sigErr == nil {
+		return true, false
+	}
+	if errors.Is(sigErr, os.ErrPermission) || errors.Is(sigErr, syscall.EPERM) {
+		return true, true
+	}
+	return false, false
 }
 
 func (a *app) exitTutorialSandbox() int {
@@ -284,6 +291,7 @@ func (a *app) exitTutorialSandbox() int {
 	}
 	removed := 0
 	skipped := 0
+	permSkipped := 0
 	failed := 0
 	for _, entry := range entries {
 		if !strings.HasPrefix(entry.Name(), "scli-tutorial-") {
@@ -297,7 +305,7 @@ func (a *app) exitTutorialSandbox() int {
 		pidFile := filepath.Join(p, ".scli-tutorial.pid")
 		alive, permDenied := isTutorialPIDAlive(pidFile)
 		if permDenied {
-			skipped++
+			permSkipped++
 			continue
 		}
 		if alive {
@@ -314,14 +322,28 @@ func (a *app) exitTutorialSandbox() int {
 	if failed > 0 {
 		return 1
 	}
-	if removed == 0 && skipped == 0 {
+	if removed == 0 && skipped == 0 && permSkipped == 0 {
 		fmt.Fprintln(a.out, "Không có môi trường ảo tutorial nào đang tồn tại (đã sạch).")
-	} else if removed == 0 && skipped > 0 {
-		fmt.Fprintf(a.out, "Không có sandbox rác nào để xóa (đang giữ nguyên %d phiên tutorial khác đang hoạt động).\n", skipped)
+	} else if removed == 0 {
+		var parts []string
+		if skipped > 0 {
+			parts = append(parts, fmt.Sprintf("đang giữ nguyên %d phiên tutorial khác đang hoạt động", skipped))
+		}
+		if permSkipped > 0 {
+			parts = append(parts, fmt.Sprintf("bỏ qua %d sandbox không đủ quyền kiểm tra PID", permSkipped))
+		}
+		fmt.Fprintf(a.out, "Không có sandbox rác nào để xóa (%s).\n", strings.Join(parts, "; "))
 	} else {
 		msg := fmt.Sprintf("Đã thoát và dọn sạch %d môi trường ảo tutorial.", removed)
+		var notes []string
 		if skipped > 0 {
-			msg += fmt.Sprintf(" (Bỏ qua %d phiên khác đang hoạt động.)", skipped)
+			notes = append(notes, fmt.Sprintf("bỏ qua %d phiên khác đang hoạt động", skipped))
+		}
+		if permSkipped > 0 {
+			notes = append(notes, fmt.Sprintf("bỏ qua %d sandbox không đủ quyền kiểm tra PID", permSkipped))
+		}
+		if len(notes) > 0 {
+			msg += fmt.Sprintf(" (%s.)", strings.Join(notes, "; "))
 		}
 		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(msg))
 	}

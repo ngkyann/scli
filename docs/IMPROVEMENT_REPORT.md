@@ -3,9 +3,35 @@
 ← Quay lại [README.md](../README.md) · Xem thêm [MANUAL_QA_REPORT.md](MANUAL_QA_REPORT.md) · [AGENT_BENCHMARK.md](AGENT_BENCHMARK.md) · [DEVELOPMENT.md](DEVELOPMENT.md)
 
 - **Dự án:** `scli` (`<repo-root>`)
-- **Phiên bản hiện tại:** `0.1.7` *(đã đồng bộ `Version`, `defaultVersion` trong `internal/cli/app.go`, `README_FOR_AI.json`, `docs/` và binary)*
-- **Ngày cập nhật:** 2026-12-27
+- **Phiên bản hiện tại:** `0.1.8` *(đã đồng bộ `Version`, `defaultVersion` trong `internal/cli/app.go`, `README_FOR_AI.json`, `docs/` và binary)*
+- **Ngày cập nhật:** 2026-12-29
 - **Nguyên tắc:** Không thêm thư viện ngoài (chỉ dùng Go stdlib + `github.com/BurntSushi/toml v1.4.0`), yêu cầu Go 1.24+ (đảm bảo sinh Mach-O `LC_UUID` trên macOS), giữ toàn bộ bản sắc riêng của `scli`.
+
+---
+
+## 0.4. Bản vá kiểm toán toàn diện 50/50 file & phát hành `0.1.8` (2026-12-29)
+
+- **Runner & quoting ([runner.go](../internal/cli/runner.go)):**
+  - Chặn command injection trong Nushell `$'...'` khi giá trị placeholder chứa `(` (`formatNuSingleValue` nhận `nuInterp`).
+  - Sửa POSIX `$$'{x}'` bị nhận nhầm là ANSI-C `$'...'` (`!isPrecededByOddDollar`).
+  - Sửa PowerShell single-quoted here-string `@'...'@` (`ctxPSHereSingle`): không nhân đôi `'` và từ chối `'@` ở đầu dòng.
+  - Sửa `quoteCMDState` cho chuỗi backslash trước `\sub` và placeholder liền kề `{a}{b}`.
+  - Sửa `runShortcut` không báo giả `"Không khởi chạy được shell"` khi lệnh con thoát với mã `2`/`127`.
+  - Sửa `placeholderSummaries` giữ giá trị mặc định nếu occurrence đầu tiên không có default.
+- **Core CLI, khóa file, dict, tutorial & bảo mật đầu ra ([commands.go](../internal/cli/commands.go), [dict.go](../internal/cli/dict.go), [tutorial.go](../internal/cli/tutorial.go), [shell_windows.go](../internal/cli/shell_windows.go), [path_windows.go](../internal/cli/path_windows.go), [app.go](../internal/cli/app.go), [completion.go](../internal/cli/completion.go), [doctor.go](../internal/cli/doctor.go)):**
+  - Chống TOCTOU ghi đè khi chạy `set` (không `-y`) và `edit` bằng kiểm tra `(previewExists, previewOld)` trong `withFileLock`.
+  - Tăng thời hạn chờ `withFileLock` lên `staleTimeout + 1s`, thêm bộ đếm atomic vào `ownerToken`, và truyền `followSymlink` rõ ràng.
+  - `initPrivate` dùng `os.Mkdir` + `O_CREATE|O_EXCL` để tránh race ghi đè `private.toml`.
+  - `isTutorialPIDAlive` / `isWindowsPIDAlive` coi `EPERM`/`ERROR_ACCESS_DENIED` là PID còn tồn tại hoặc không đủ quyền kiểm tra, tách thông báo riêng trong `tutorial --exit`.
+  - `logRecord` sanitize `key`/`status`; `showLog` bỏ qua lock khi `-n 0` và lọc ký tự điều khiển C0/C1/bidi không nhân đôi backslash.
+  - `path_windows.go` kiểm `valType` cả khi `dataLen == 0`.
+  - Truyền `sc` vào `hiddenComplete` (không rò key public khi `scli -p __complete`), xử lý `hasJSON` trong `log` completion, `doctor` kiểm symlink bằng `os.Lstat`, và bọc `sanitizeTerminalText` ở các nhánh in lỗi/tên còn lại.
+- **MSI, CI, WinGet, Scripts & Tài liệu:**
+  - [scli.wxs](../installer/scli.wxs): giữ 4 Component GUID tĩnh (`v0.1.6`/`17bc2af`, sửa `WIX0230`) và bỏ `NeverOverwrite="yes"` (giữ `Permanent="yes"` + `Condition="NOT EXISTING_PUBLIC_TOML"`).
+  - [release.yml](../.github/workflows/release.yml): tách `test-macos`/`build-macos` tùy chọn + `skip_macos`, phân biệt lỗi API khác 404 từ `gh release view`, dùng `::notice::` khi chủ đích skip macOS, và bổ sung `merge-upstream` cho `winget-submit`.
+  - [generate-manifest.ps1](../winget/generate-manifest.ps1): bắt buộc `sha256` khác rỗng trong `msi-metadata.json`.
+  - [build.sh](../scripts/build.sh): dùng `printf '\357\273\277'` chuẩn POSIX thay `\xef\xbb\xbf`; [build-windows.ps1](../scripts/build-windows.ps1): chạy `go test` trên host trước khi đổi `GOOS=windows`; [build-windows.bat](../scripts/build-windows.bat): trim/kiểm phiên bản rỗng.
+  - Đồng bộ `0.1.8`, làm rõ tài liệu (`COMMAND_LISTS.md`, `CONFIGURATION.md`, `DEVELOPMENT.md`, `README_FOR_AI.json`), và cập nhật số liệu thực tế trong `AGENT_BENCHMARK.md` và `MANUAL_QA_REPORT.md`.
 
 ---
 
@@ -56,7 +82,7 @@
 5. **Completion, CI/CD, MSI, WinGet & Scripts:**
    - [completion.go](../internal/cli/completion.go): sửa token rỗng cuối cho `fish`, cắt token theo con trỏ cho `bash`/`zsh`/`powershell`, sửa case `version`/`which --json`, chặn cờ xung đột và ẩn placeholder đã gán.
    - [release.yml](../.github/workflows/release.yml) & [ci.yml](../.github/workflows/ci.yml): thêm `--prerelease`, `timeout-minutes`, check `isDraft`, báo cảnh báo rõ khi thiếu macOS artifact, pin `wingetcreate.exe v1.28.1.0` kèm kiểm SHA256 + Authenticode Microsoft, thêm `public.toml` & `msi-metadata.json` vào `checksums.txt`, thêm workflow `ci.yml` chạy `-race` + fuzz smoke cho mọi PR/push.
-   - [build-msi.ps1](../installer/build-msi.ps1) & [scli.wxs](../installer/scli.wxs): kiểm dải phiên bản MSI, fallback `.dotnet\tools\wix.exe`, release COM trong `finally`, chỉ bỏ `go build` khi truyền `-SkipGoBuild`, kiểm khớp `UpgradeCode`, `Guid="*"` + `AllowSameVersionUpgrades="yes"`, uppercase SHA256.
+   - [build-msi.ps1](../installer/build-msi.ps1) & [scli.wxs](../installer/scli.wxs): kiểm dải phiên bản MSI, fallback `.dotnet\tools\wix.exe`, release COM trong `finally`, chỉ bỏ `go build` khi truyền `-SkipGoBuild`, kiểm khớp `UpgradeCode`, `AllowSameVersionUpgrades="yes"`, uppercase SHA256 *(ghi chú: `Guid="*"` ở `0.1.6` đã được thay lại bằng 4 Component GUID tĩnh trong commit `17bc2af` để khắc phục lỗi `WIX0230`)*.
    - [publish-to-winget.ps1](../winget/publish-to-winget.ps1) & [generate-manifest.ps1](../winget/generate-manifest.ps1): chuyển `-ValidateOnly` lên trước install test, kiểm `$LASTEXITCODE`, `--no-open`, `auto` mode tải remote `msi-metadata.json`, đối chiếu SHA256 + GUID, xuất YAML LF.
    - `scripts/*`, [go.mod](../go.mod), [.gitattributes](../.gitattributes), [.gitignore](../.gitignore): thay `go mod tidy` bằng `go mod verify`, sửa injection & `.git` replace trong `build-windows.bat`, bật bit `+x` cho `scripts/build.sh`, sửa thứ tự `sed` trong `build.sh`, khôi phục biến môi trường `try/finally`, nâng `go 1.24`, bổ sung quy tắc EOL và file tạm.
 6. **Tests & Fuzzing:** Bổ sung `TestAuditFixesRegression` trong [improvements_test.go](../internal/cli/improvements_test.go) và chuyển `FuzzLoadDictContent` sang in-memory `decodeDictContent` trong [fuzz_test.go](../internal/cli/fuzz_test.go) kèm kiểm idempotent `maskCommandSecrets`.

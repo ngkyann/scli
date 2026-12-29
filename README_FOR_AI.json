@@ -1,6 +1,6 @@
 {
   "tool": "scli",
-  "v": "0.1.7",
+  "v": "0.1.8",
   "repo": "https://github.com/ngkyann/scli",
   "lang": "vi_cli_output",
   "probe": "scli --no-color doctor --json",
@@ -14,7 +14,7 @@
     "agent_benchmark": "docs/AGENT_BENCHMARK.md"
   },
   "qa_status": {
-    "date": "2026-12-27",
+    "date": "2026-12-29",
     "e2e": "203/203 PASS (0 WARN, 0 FAIL)",
     "go_test": "PASS (gofmt, go vet, go test -count=1 ./...)",
     "cross_build": "6/6 targets (linux|darwin|windows x amd64|arm64; LC_UUID=true macOS)"
@@ -29,7 +29,7 @@
     "branch on exit code and --json, not localized Vietnamese stdout/stderr"
   ],
   "install": {
-    "release_base": "https://github.com/ngkyann/scli/releases/download/v0.1.7",
+    "release_base": "https://github.com/ngkyann/scli/releases/download/v0.1.8",
     "win_winget": "winget install --id ngkyann.scli --accept-package-agreements --accept-source-agreements",
     "win_msi": "per-user %LOCALAPPDATA%\\Programs\\scli (no UAC): download {release_base}/scli-windows-<amd64|arm64>.msi -> msiexec /i <msi> /qn /norestart",
     "win_zip": "download {release_base}/scli-windows-<amd64|arm64>.zip -> copy scli.exe (+ public.toml if absent) to %LOCALAPPDATA%\\Programs\\scli -> run scli.exe install",
@@ -84,7 +84,7 @@
     "wrappers": {
       "NUM(n)": "input wrapper: numeric, ,->. (no thousands separator like 1,000), rejects NaN|Inf|_|hex floats",
       "STR(s)": "input wrapper: literal inner text",
-      "SECRET(s)": "input wrapper: literal at runtime (not unwrapped outside placeholders; not at-rest encryption), *** in -t/runtime log, SECRET(***) in -s/--help/which/list"
+      "SECRET(s)": "input wrapper: literal at runtime (not unwrapped outside placeholders; not at-rest encryption); placeholder input/default renders *** in -t/runtime log, literal SECRET(...) renders SECRET(***) everywhere"
     },
     "precedence": "CLI p=v overrides prompt/default; unknown p=v rejected before prompts"
   },

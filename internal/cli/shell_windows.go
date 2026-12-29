@@ -19,6 +19,7 @@ const (
 	maxProcessParentWalkDepth = 16
 	stillActiveExitCode       = 259
 	errInsufficientBuffer     = syscall.Errno(122)
+	errAccessDenied           = syscall.Errno(5)
 )
 
 var (
@@ -169,22 +170,25 @@ func buildShellExecCommand(shell string, args []string, command string) (*exec.C
 	return exec.Command(shell, cmdArgs...), nil
 }
 
-func isWindowsPIDAlive(pid int) bool {
+func isWindowsPIDAlive(pid int) (bool, bool) {
 	if pid <= 0 || uint64(pid) > math.MaxUint32 {
-		return false
+		return false, false
 	}
-	h, _, _ := procOpenProcess.Call(processQueryLimitedInfo, 0, uintptr(uint32(pid)))
+	h, _, callErr := procOpenProcess.Call(processQueryLimitedInfo, 0, uintptr(uint32(pid)))
 	if h == 0 {
-		return false
+		if errors.Is(callErr, errAccessDenied) {
+			return true, true
+		}
+		return false, false
 	}
 	defer syscall.CloseHandle(syscall.Handle(h))
 	var exitCode uint32
 	r, _, _ := procGetExitCodeProcess.Call(h, uintptr(unsafe.Pointer(&exitCode)))
 	if r == 0 || exitCode != stillActiveExitCode {
-		return false
+		return false, false
 	}
 	img := strings.ToLower(pathBaseAnySlash(queryProcessImagePath(uint32(pid))))
-	return img == "scli.exe" || img == "scli" || strings.HasPrefix(img, "scli-")
+	return img == "scli.exe" || img == "scli" || strings.HasPrefix(img, "scli-"), false
 }
 
 func startWindowsHiddenBatch(batPath string) error {

@@ -2,13 +2,13 @@
 
 ← Quay lại [README.md](../README.md) · Đặc tả máy đọc: [README_FOR_AI.json](../README_FOR_AI.json) · Báo cáo QA: [MANUAL_QA_REPORT.md](MANUAL_QA_REPORT.md) · Cải tiến: [IMPROVEMENT_REPORT.md](IMPROVEMENT_REPORT.md) · Phát triển: [DEVELOPMENT.md](DEVELOPMENT.md)
 
-Tài liệu này mô hình hóa việc sử dụng `scli 0.1.7` trong **Antigravity** như một **bài toán tính toán token CLI** (với quy ước **`suy luận = CLI`**: chỉ đo phần token phát sinh từ nạp hướng dẫn, sinh lệnh, retry do lỗi shell/quoting và gửi lặp lịch sử lệnh — không tính phần suy luận viết code nghiệp vụ giống nhau ở cả hai phía).
+Tài liệu này mô hình hóa việc sử dụng `scli 0.1.8` trong **Antigravity** như một **bài toán tính toán token CLI** (với quy ước **`suy luận = CLI`**: chỉ đo phần token phát sinh từ nạp hướng dẫn, sinh lệnh, retry do lỗi shell/quoting và gửi lặp lịch sử lệnh — không tính phần suy luận viết code nghiệp vụ giống nhau ở cả hai phía).
 
 | Thuộc tính mốc chuẩn | Giá trị đồng bộ |
 | --- | --- |
-| Phiên bản | `scli 0.1.7` |
-| Ngày đo & đối soát | `2026-12-27` |
-| Binary kiểm chứng | `scli.exe` (`windows/amd64`, **7.987.712 bytes ≈ 7,62 MiB**, Go `go1.27.5`) |
+| Phiên bản | `scli 0.1.8` |
+| Ngày đo & đối soát | `2026-12-29` |
+| Binary kiểm chứng | `scli.exe` (`windows/amd64`, **7.997.952 bytes ≈ 7,63 MiB**, Go `go1.27.5`) |
 | Kết quả QA tương ứng | **203 / 203 PASS · 0 WARN · 0 FAIL** *(xem [MANUAL_QA_REPORT.md](MANUAL_QA_REPORT.md))* |
 | Go checks | `gofmt -l .`, `go vet ./...`, `go test -v -count=1 ./...` (**35 `Test*` + 4 `Fuzz*` seeds**), fuzz smoke `4 × 3s` — **PASS** |
 | Cross-build | **6 / 6 target** (`linux`/`darwin`/`windows` × `amd64`/`arm64`) |
@@ -23,7 +23,7 @@ Thay vì nhồi toàn bộ tài liệu Markdown vào system prompt ở mọi phi
 ```mermaid
 flowchart LR
     A["Tang 1: Metadata nen (~97 tok, luon thuong truc)"] -->|"Phien co dung scli"| B["Tang 2: SKILL.md (~954 tok, quy tac an toan)"]
-    B -->|"Can tra schema, co, bay"| C["Tang 3: README_FOR_AI.json (~2.122 tok, dac ta may doc)"]
+    B -->|"Can tra schema, co, bay"| C["Tang 3: README_FOR_AI.json (~2.134 tok, dac ta may doc)"]
     C --> D["Goi lenh: --no-color / --json / -s / -t"]
 ```
 
@@ -33,11 +33,11 @@ Mốc so sánh là **bộ 4 tài liệu hướng dẫn chuẩn** (`README.md` + 
 
 | Nguồn ngữ cảnh | Byte (LF) | Ký tự (LF) | Ước lượng token | So với bộ 4 tài liệu MD |
 | --- | ---: | ---: | ---: | :---: |
-| Bộ 4 tài liệu MD | 24.190 | 21.593 | **~5.398** *(5.398,25)* | Mốc chuẩn (100%) |
-| `SKILL.md` + `README_FOR_AI.json` *(2 tầng sâu)* | 12.319 | 12.301 | **~3.075** *(3.075,25)* | **−43,0%** *(tiết kiệm ~2.323 tok)* |
-| `README_FOR_AI.json` *(đặc tả máy đọc)* | 8.486 | 8.486 | **~2.122** *(2.121,5)* | **−60,7%** *(tiết kiệm ~3.277 tok)* |
-| `SKILL.md` *(nạp khi phiên có dùng `scli`)* | 3.833 | 3.815 | **~954** *(953,75)* | **−82,3%** *(tiết kiệm ~4.445 tok)* |
-| Metadata skill *(frontmatter gồm `---`)* | 386 | 386 | **~97** *(96,5)* | **−98,2%** *(tiết kiệm ~5.302 tok)* |
+| Bộ 4 tài liệu MD | 24.809 | 22.124 | **~5.531** *(5.531,00)* | Mốc chuẩn (100%) |
+| `SKILL.md` + `README_FOR_AI.json` *(2 tầng sâu)* | 12.368 | 12.350 | **~3.088** *(3.087,50)* | **−44,2%** *(tiết kiệm ~2.444 tok)* |
+| `README_FOR_AI.json` *(đặc tả máy đọc)* | 8.535 | 8.535 | **~2.134** *(2.133,75)* | **−61,4%** *(tiết kiệm ~3.397 tok)* |
+| `SKILL.md` *(nạp khi phiên có dùng `scli`)* | 3.833 | 3.815 | **~954** *(953,75)* | **−82,8%** *(tiết kiệm ~4.577 tok)* |
+| Metadata skill *(frontmatter gồm `---`)* | 386 | 386 | **~97** *(96,50)* | **−98,3%** *(tiết kiệm ~5.435 tok)* |
 
 > Văn bản Markdown tiếng Việt có dấu thường tốn nhiều token hơn mức `~4 ký tự / token` trên các tokenizer BPE, nên mức tiết kiệm thực tế khi thay bằng `SKILL.md` / `README_FOR_AI.json` (chủ yếu ASCII) còn cao hơn con số ước lượng bảo thủ trên.
 
@@ -68,8 +68,8 @@ Từ đó suy ra các tham số trung bình của bài toán (giữ số chính 
 - Chi phí khởi tạo có `scli` *(tính bảo thủ cộng cả metadata nền thường trực trong system prompt lẫn nội dung `SKILL.md` được nạp qua tool call)*:
   - `T_meta` = **`96,5 tok`** *(~97 — chỉ metadata nền, **cận dưới lý tưởng** nếu agent đã nhớ sẵn quy tắc an toàn)*
   - `T_skill` = `96,5 + 953,75` = **`1.050,25 tok`** *(~1.050 — metadata + `SKILL.md`)*
-  - `T_full` = `1.050,25 + 329` = **`1.379,25 tok`** *(~1.379 — thêm 1 lần `doctor --json` ở mục 3)*
-  - `T_full_list` = `1.379,25 + 112,25` = **`1.491,5 tok`** *(~1.492 — thêm 1 lần `list --json`)*
+  - `T_full` = `1.050,25 + 314` = **`1.364,25 tok`** *(~1.364 — thêm 1 lần `doctor --json` ở mục 3)*
+  - `T_full_list` = `1.364,25 + 106,75` = **`1.471,00 tok`** *(~1.471 — thêm 1 lần `list --json`)*
 
 ### 2.2. Công thức tổng chi phí CLI cho $K$ lượt ($1$ lệnh CLI/lượt)
 
@@ -99,15 +99,15 @@ $$C_{\text{raw,marginal}}(K) = K \cdot \left(\bar{c}_{\text{raw}} + p_{\text{raw
 | Cấu hình nạp `scli` | $p_{\text{raw}} = 0\%$ | $p_{\text{raw}} = 10\%$ | $p_{\text{raw}} = 20\%$ |
 | --- | :---: | :---: | :---: |
 | `SKILL.md` + meta (`~1.050 tok`, **có cache 1×**) | **`K* = 12`** | **`K* = 8`** | **`K* = 7`** |
-| `SKILL.md` + meta + `doctor --json` (`~1.379 tok`, **có cache 1×**) | **`K* = 14`** | **`K* = 10`** | **`K* = 8`** |
-| `SKILL.md` + meta + `doctor` + `list --json` (`~1.492 tok`, **có cache 1×**) | **`K* = 14`** | **`K* = 10`** | **`K* = 8`** |
-| Đọc cả 4 file MD (`~5.398 tok`, có cache 1×) | `K* = 27` | `K* = 19` | `K* = 16` |
+| `SKILL.md` + meta + `doctor --json` (`~1.364 tok`, **có cache 1×**) | **`K* = 14`** | **`K* = 10`** | **`K* = 8`** |
+| `SKILL.md` + meta + `doctor` + `list --json` (`~1.471 tok`, **có cache 1×**) | **`K* = 14`** | **`K* = 10`** | **`K* = 8`** |
+| Đọc cả 4 file MD (`~5.531 tok`, có cache 1×) | `K* = 28` | `K* = 19` | `K* = 16` |
 | Chỉ metadata nền (`~97 tok`, không cache — *cận dưới lý tưởng*) | `K* = 13` | `K* = 6` | `K* = 4` |
 | `SKILL.md` + meta (`~1.050 tok`, **không cache**, gửi lặp mỗi lượt) | `K* = 144` | `K* = 71` | `K* = 47` |
-| `SKILL.md` + meta + `doctor --json` (`~1.379 tok`, **không cache**) | `K* = 189` | `K* = 93` | `K* = 61` |
+| `SKILL.md` + meta + `doctor --json` (`~1.364 tok`, **không cache**) | `K* = 187` | `K* = 92` | `K* = 61` |
 | `SKILL.md` + meta (`~1.050 tok`, **không gửi lặp lịch sử**) | `K* = 73` | `K* = 36` | `K* = 24` |
 
-> **Ý nghĩa kỹ thuật:** Nhờ `SKILL.md` thay thế bộ 4 file Markdown dài, **điểm hòa vốn khi có cache giảm hơn một nửa** (`K* = 27 → 12` khi `p_raw = 0%`, `K* = 19 → 8` khi `p_raw = 10%`, `K* = 16 → 7` khi `p_raw = 20%`). Ngược lại, **nếu hoàn toàn không có cache**, nạp cả `SKILL.md` đòi hỏi phiên rất dài (`47–144` lệnh; hoặc `61–189` lệnh khi kèm `doctor --json`).
+> **Ý nghĩa kỹ thuật:** Nhờ `SKILL.md` thay thế bộ 4 file Markdown dài, **điểm hòa vốn khi có cache giảm hơn một nửa** (`K* = 28 → 12` khi `p_raw = 0%`, `K* = 19 → 8` khi `p_raw = 10%`, `K* = 16 → 7` khi `p_raw = 20%`). Ngược lại, **nếu hoàn toàn không có cache**, nạp cả `SKILL.md` đòi hỏi phiên rất dài (`47–144` lệnh; hoặc `61–187` lệnh khi kèm `doctor --json`).
 
 ### 2.4. Bảng tính cụ thể theo độ dài phiên lập trình
 
@@ -151,17 +151,17 @@ $$C_{\text{raw,marginal}}(K) = K \cdot \left(\bar{c}_{\text{raw}} + p_{\text{raw
 
 ---
 
-## 3. Chi phí output thực tế: Văn bản vs `--json` (`scli 0.1.7`)
+## 3. Chi phí output thực tế: Văn bản vs `--json` (`scli 0.1.8`)
 
-Đo trực tiếp trên `scli.exe 0.1.7` (**7.987.712 bytes**) với `public.toml` mặc định (2 shortcut `hello`, `check`) trong thư mục tạm cô lập:
+Đo trực tiếp trên `scli.exe 0.1.8` (**7.997.952 bytes**) với `public.toml` mặc định (2 shortcut `hello`, `check`) trong thư mục tạm cô lập (đầu ra chuẩn hóa LF; `LF == CRLF` khi redirect stdout):
 
 | Lệnh | Dạng text (ký tự / ~tok) | Dạng `--json` (ký tự / ~tok) | Nhận xét kỹ thuật |
 | --- | ---: | ---: | --- |
-| `scli --no-color help` | 2.407 / ~602 *(601,75)* | — | Tự tắt ANSI khi stdout là pipe (`0` byte ANSI thừa) |
-| `scli --no-color doctor` | 912 / ~228 | 1.316 / ~329 | JSON nặng hơn ~101 tok *(tùy độ dài đường dẫn)* nhưng chuẩn hóa `status`: `ok\|warn\|err\|info` |
-| `scli --no-color list -v` *(2 shortcut)* | 86 / ~22 *(21,5)* | 449 / ~112 *(112,25)* | Text gọn cho mắt người; JSON tách rõ `scope`, `path`, `key`, `command`, `overrides_public` |
-| `scli --no-color which --json check` | — | 197 / ~49 *(49,25)* | Rất nhẹ khi kiểm tra scope/override/placeholder |
-| `scli --no-color log -n 5` *(1 mục)* | 75 / ~19 *(18,75)* | 261 / ~65 *(65,25)* | JSON trả `command` sạch, không còn khoảng trắng padding sau mã thoát |
+| `scli --no-color help` | 2.360 / ~590 *(590,00)* | — | Tự tắt ANSI khi stdout là pipe (`0` byte ANSI thừa) |
+| `scli --no-color doctor` | 884 / ~221 | 1.256 / ~314 | JSON nặng hơn ~93 tok *(tùy độ dài đường dẫn)* nhưng chuẩn hóa `status`: `ok\|warn\|err\|info` |
+| `scli --no-color list -v` *(2 shortcut)* | 86 / ~22 *(21,50)* | 427 / ~107 *(106,75)* | Text gọn cho mắt người; JSON tách rõ `scope`, `path`, `key`, `command`, `overrides_public` |
+| `scli --no-color which --json check` | — | 188 / ~47 *(47,00)* | Rất nhẹ khi kiểm tra scope/override/placeholder |
+| `scli --no-color log -n 5` *(1 mục)* | 76 / ~19 *(19,00)* | 253 / ~63 *(63,25)* | JSON trả `command` sạch, không còn khoảng trắng padding sau mã thoát |
 | `scli hello` *(PowerShell)* | **1 dòng** (`Xin chao, day la scli!`) | — | Output ổn định trên cả PowerShell lẫn CMD/Bash |
 
 **Trade-off thực tế:** Dạng text rẻ hơn vài chục token cho 1 lần đọc đơn lẻ; dạng `--json` đáng giá trong luồng agent tự động nhiều bước vì loại bỏ lỗi parse câu chữ tiếng Việt và tránh phát sinh retry tốn hàng trăm token.
@@ -172,16 +172,16 @@ $$C_{\text{raw,marginal}}(K) = K \cdot \left(\bar{c}_{\text{raw}} + p_{\text{raw
 
 Trích khớp trực tiếp từ [MANUAL_QA_REPORT.md](MANUAL_QA_REPORT.md) (**203 / 203 PASS · 0 WARN · 0 FAIL**):
 
-- **Độ trễ thấp:** lệnh nội bộ không spawn shell con (`version`, `hello -s`) chỉ **~19–20 ms** (median); phần ghi log + lock (kèm owner token & xử lý NTFS `DELETE_PENDING`) trên CMD **~14,8 ms**; trên PowerShell chỉ chênh **+8–9%** so với chạy thô.
-- **Mở rộng tuyến tính:** tăng từ `1.000` → `2.000` shortcut chỉ chênh **−0,74 đến +7,79 ms**.
-- **An toàn shell:** **12 payload injection × 3 shell thật (`CMD`, `PowerShell`, `Git Bash`) = 36 / 36 lượt kiểm bị chặn**; dry-run `fish` / Nushell (`r#'...'#`, `r##'...'##`, `\(`) và POSIX `$'...'` escape an toàn.
-- **Không rò rỉ secret vào context AI:** `{*secret}` và `SECRET(...)` tự che `***` ở mọi đầu ra (`-s`, `-t`, `--help`, `which`, `list -v`/`--json`, `log`, `prompt`), kể cả khi filter `list` (chống oracle) hoặc trùng tên placeholder.
+- **Độ trễ thấp:** lệnh nội bộ không spawn shell con (`version`, `hello -s`) chỉ **~26 ms** (median); phần ghi log + lock (kèm owner token atomic & xử lý NTFS `DELETE_PENDING`) trên CMD **~15,49 ms**; trên PowerShell chỉ chênh **−2,75 đến +7,81 ms** (~`1,00–1,01×`) so với chạy thô.
+- **Mở rộng tuyến tính:** tăng từ `1.000` → `2.000` shortcut chỉ chênh **−0,87 đến +10,04 ms**.
+- **An toàn shell:** **12 payload injection × 3 shell thật (`CMD`, `PowerShell`, `Git Bash`) = 36 / 36 lượt kiểm bị chặn**; thêm kiểm chặn Nushell `$'...'` có `(`, POSIX `$$'{x}'`, PowerShell `@'...'@` here-single, `quoteCMDState` (`\sub` / `{a}{b}`), dry-run `fish` / Nushell (`r#'...'#`, `r##'...'##`, `\(`) và POSIX `$'...'`.
+- **Không rò rỉ secret vào context AI:** `{*secret}` và `SECRET(...)` tự che `***` ở mọi đầu ra (`-s`, `-t`, `--help`, `which`, `list -v`/`--json`, `log`, `prompt`), kể cả khi filter `list` (chống oracle), trùng tên placeholder hoặc `scli -p __complete`.
 - **Đồng thời tin cậy:** **8 / 8** đợt concurrency (tới `32× CMD` và `Mixed 16`) đạt `100%` exit `0`, đủ dòng log và **`0` dòng hỏng**.
 
 ---
 
 ## 5. Phương pháp đo, giới hạn & tính trung thực
-- Mọi con số byte, ký tự (toàn bộ LF) và output live được đo trực tiếp ngày `2026-12-27` trên `scli.exe 0.1.7` (`7.987.712 bytes`).
+- Mọi con số byte, ký tự (toàn bộ LF) và output live được đo trực tiếp ngày `2026-12-29` trên `scli.exe 0.1.8` (`7.997.952 bytes`).
 - Quy tắc `~4 ký tự / token` là ước lượng độc lập tokenizer; độ dài JSON của `doctor`/`list`/`which` thay đổi nhẹ theo độ dài đường dẫn thư mục làm việc.
 - Tỷ lệ retry $p_{\text{raw}} = 10\%, 20\%$, $p_{\text{scli}} = 0\%$ và $T_{\text{err}} = 150\text{ tok}$ là **giả định mô hình hóa** để làm rõ độ nhạy (vì vậy bảng trên luôn báo cả mốc `p_raw = 0%` không thiên vị).
 - Kịch bản chưa đo live (đồng bộ với mục 7 của [MANUAL_QA_REPORT.md](MANUAL_QA_REPORT.md)): cài/gỡ phá hủy trên `PATH` thật, tắt/khôi phục echo TTY khi Ctrl+C, tải `scli update` qua mạng thật, và chạy live `pwsh`/`fish`/`zsh`/`nu` trên máy Windows cục bộ.

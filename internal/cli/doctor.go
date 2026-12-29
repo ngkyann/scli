@@ -27,7 +27,7 @@ func (a *app) doctor(args []string) int {
 			asJSON = true
 			continue
 		}
-		fmt.Fprintf(a.err, "Tham số không hợp lệ: %s\nCú pháp: scli doctor [--json]\n", arg)
+		fmt.Fprintf(a.err, "Tham số không hợp lệ: %s\nCú pháp: scli doctor [--json]\n", sanitizeTerminalText(arg))
 		return 2
 	}
 
@@ -154,27 +154,44 @@ func (a *app) doctor(args []string) int {
 		}
 	}
 
-	// Check private directory, dict, log, and backup permissions on Unix regardless of TOML validity.
-	if hasPriv && runtime.GOOS != "windows" {
+	// Check private symlink safety and (on Unix) directory/file permissions regardless of TOML validity.
+	if hasPriv {
 		privDir := filepath.Dir(privPath)
-		var permWarnings []string
-		if dirInfo, err := os.Stat(privDir); err == nil && dirInfo.Mode().Perm()&0o077 != 0 {
-			permWarnings = append(permWarnings, fmt.Sprintf(".scli có quyền %04o (khuyến nghị 0700)", dirInfo.Mode().Perm()))
-		}
-		if fileInfo, err := os.Stat(privPath); err == nil && fileInfo.Mode().Perm()&0o077 != 0 {
-			permWarnings = append(permWarnings, fmt.Sprintf("private.toml có quyền %04o (khuyến nghị 0600)", fileInfo.Mode().Perm()))
-		}
 		privLogCheck := filepath.Join(privDir, "log.txt")
-		if logInfo, err := os.Stat(privLogCheck); err == nil && logInfo.Mode().Perm()&0o077 != 0 {
-			permWarnings = append(permWarnings, fmt.Sprintf("log.txt có quyền %04o (khuyến nghị 0600)", logInfo.Mode().Perm()))
+		var symlinkWarnings []string
+		if fileInfo, err := os.Lstat(privPath); err == nil && fileInfo.Mode()&os.ModeSymlink != 0 {
+			symlinkWarnings = append(symlinkWarnings, "private.toml là symlink")
+		}
+		if logInfo, err := os.Lstat(privLogCheck); err == nil && logInfo.Mode()&os.ModeSymlink != 0 {
+			symlinkWarnings = append(symlinkWarnings, "log.txt là symlink")
 		}
 		for _, bp := range logBackupPaths(privLogCheck) {
-			if bInfo, err := os.Stat(bp); err == nil && bInfo.Mode().Perm()&0o077 != 0 {
-				permWarnings = append(permWarnings, fmt.Sprintf("%s có quyền %04o (khuyến nghị 0600)", filepath.Base(bp), bInfo.Mode().Perm()))
+			if bInfo, err := os.Lstat(bp); err == nil && bInfo.Mode()&os.ModeSymlink != 0 {
+				symlinkWarnings = append(symlinkWarnings, fmt.Sprintf("%s là symlink", filepath.Base(bp)))
 			}
 		}
-		if len(permWarnings) > 0 {
-			add("Private perms", "warn", strings.Join(permWarnings, "; "))
+		if len(symlinkWarnings) > 0 {
+			add("Private links", "warn", strings.Join(symlinkWarnings, "; "))
+		}
+		if runtime.GOOS != "windows" {
+			var permWarnings []string
+			if dirInfo, err := os.Stat(privDir); err == nil && dirInfo.Mode().Perm()&0o077 != 0 {
+				permWarnings = append(permWarnings, fmt.Sprintf(".scli có quyền %04o (khuyến nghị 0700)", dirInfo.Mode().Perm()))
+			}
+			if fileInfo, err := os.Stat(privPath); err == nil && fileInfo.Mode().Perm()&0o077 != 0 {
+				permWarnings = append(permWarnings, fmt.Sprintf("private.toml có quyền %04o (khuyến nghị 0600)", fileInfo.Mode().Perm()))
+			}
+			if logInfo, err := os.Stat(privLogCheck); err == nil && logInfo.Mode().Perm()&0o077 != 0 {
+				permWarnings = append(permWarnings, fmt.Sprintf("log.txt có quyền %04o (khuyến nghị 0600)", logInfo.Mode().Perm()))
+			}
+			for _, bp := range logBackupPaths(privLogCheck) {
+				if bInfo, err := os.Stat(bp); err == nil && bInfo.Mode().Perm()&0o077 != 0 {
+					permWarnings = append(permWarnings, fmt.Sprintf("%s có quyền %04o (khuyến nghị 0600)", filepath.Base(bp), bInfo.Mode().Perm()))
+				}
+			}
+			if len(permWarnings) > 0 {
+				add("Private perms", "warn", strings.Join(permWarnings, "; "))
+			}
 		}
 	}
 

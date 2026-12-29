@@ -71,8 +71,8 @@ func buildShellExecCommand(shell string, args []string, command string) (*exec.C
 	return exec.Command(shell, cmdArgs...), nil
 }
 
-func isWindowsPIDAlive(int) bool {
-	return false
+func isWindowsPIDAlive(int) (bool, bool) {
+	return false, false
 }
 
 func startWindowsHiddenBatch(batPath string) error {

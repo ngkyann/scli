@@ -12,10 +12,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+var lockOwnerSeq atomic.Uint64
 
 const (
 	defaultMaxLogBytes   int64 = 1 << 20 // 1 MiB
@@ -88,6 +91,8 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 		return code
 	}
 	// Prompt BEFORE acquiring the lock so interactive pauses never trigger stale-lock stealing.
+	previewExists := false
+	previewOld := ""
 	if overwrite && !assumeYes {
 		previewState, err := a.loadDictState(path)
 		if err != nil {
@@ -95,6 +100,8 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 			return 2
 		}
 		if old, exists := previewState.items[key]; exists {
+			previewExists = true
+			previewOld = old
 			fmt.Fprintf(a.err, "Cảnh báo: key %q đã tồn tại trong %s.\n  Cũ: %s\n  Mới: %s\nGhi đè? (y/N): ", sanitizeTerminalText(key), label, sanitizeTerminalText(maskCommandSecrets(old)), sanitizeTerminalText(maskCommandSecrets(value)))
 			answer, readErr := a.in.ReadString('\n')
 			if readErr != nil && !errors.Is(readErr, io.EOF) {
@@ -108,7 +115,7 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 		}
 	}
 	var ret int
-	withFileLock(path, func(locked bool, lockErr error) {
+	withFileLock(path, !a.isPrivateDictPathForApp(path), func(locked bool, lockErr error) {
 		if !locked {
 			printLockError(a.err, path, lockErr)
 			ret = 2
@@ -120,7 +127,12 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 			ret = 2
 			return
 		}
-		_, exists := state.items[key]
+		currentVal, exists := state.items[key]
+		if overwrite && !assumeYes && (exists != previewExists || (exists && currentVal != previewOld)) {
+			fmt.Fprintf(a.err, "Xung đột: key %q đã thay đổi trong lúc chờ xác nhận; vui lòng chạy lại.\n", sanitizeTerminalText(key))
+			ret = 2
+			return
+		}
 		if exists && !overwrite {
 			fmt.Fprintf(a.err, "Key %q đã tồn tại trong %s. Dùng %q để ghi đè.\n", sanitizeTerminalText(key), label, formatScopedCmd(sc, "set "+key+"=..."))
 			ret = 2
@@ -184,6 +196,7 @@ func (a *app) editShortcut(sc scope, args []string) int {
 	key := rest[0]
 	var newValue string
 	hasNewValue := false
+	previewOld := ""
 	// Prompt stdin BEFORE acquiring the lock so interactive pauses never trigger stale-lock stealing.
 	if !setNoLog && !clearNoLog {
 		previewState, err := a.loadDictState(path)
@@ -196,6 +209,7 @@ func (a *app) editShortcut(sc scope, args []string) int {
 			a.printMissingKeyError(key, label, previewState.items)
 			return 2
 		}
+		previewOld = old
 		fmt.Fprintf(a.err, "Lệnh hiện tại: %s\nLệnh mới: ", sanitizeTerminalText(maskCommandSecrets(old)))
 		value, err := a.in.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -215,7 +229,7 @@ func (a *app) editShortcut(sc scope, args []string) int {
 		hasNewValue = true
 	}
 	var ret int
-	withFileLock(path, func(locked bool, lockErr error) {
+	withFileLock(path, !a.isPrivateDictPathForApp(path), func(locked bool, lockErr error) {
 		if !locked {
 			printLockError(a.err, path, lockErr)
 			ret = 2
@@ -230,6 +244,11 @@ func (a *app) editShortcut(sc scope, args []string) int {
 		old, ok := state.items[key]
 		if !ok {
 			a.printMissingKeyError(key, label, state.items)
+			ret = 2
+			return
+		}
+		if hasNewValue && old != previewOld {
+			fmt.Fprintf(a.err, "Xung đột: key %q đã thay đổi trong lúc chờ nhập; vui lòng chạy lại.\n", sanitizeTerminalText(key))
 			ret = 2
 			return
 		}
@@ -300,7 +319,7 @@ func (a *app) renameShortcut(sc scope, args []string) int {
 		return code
 	}
 	var ret int
-	withFileLock(path, func(locked bool, lockErr error) {
+	withFileLock(path, !a.isPrivateDictPathForApp(path), func(locked bool, lockErr error) {
 		if !locked {
 			printLockError(a.err, path, lockErr)
 			ret = 2
@@ -319,12 +338,12 @@ func (a *app) renameShortcut(sc scope, args []string) int {
 			return
 		}
 		if oldKey == newKey {
-			fmt.Fprintf(a.out, "Không có thay đổi (%q giữ nguyên).\n", oldKey)
+			fmt.Fprintf(a.out, "Không có thay đổi (%q giữ nguyên).\n", sanitizeTerminalText(oldKey))
 			ret = 0
 			return
 		}
 		if _, exists := state.items[newKey]; exists {
-			fmt.Fprintf(a.err, "Key %q đã tồn tại trong %s.\n", newKey, label)
+			fmt.Fprintf(a.err, "Key %q đã tồn tại trong %s.\n", sanitizeTerminalText(newKey), label)
 			ret = 2
 			return
 		}
@@ -339,7 +358,7 @@ func (a *app) renameShortcut(sc scope, args []string) int {
 			ret = 2
 			return
 		}
-		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã đổi tên %q thành %q trong %s.", oldKey, newKey, label)))
+		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã đổi tên %q thành %q trong %s.", sanitizeTerminalText(oldKey), sanitizeTerminalText(newKey), label)))
 		ret = 0
 	})
 	return ret
@@ -359,7 +378,7 @@ func (a *app) removeShortcut(sc scope, args []string) int {
 		return code
 	}
 	var ret int
-	withFileLock(path, func(locked bool, lockErr error) {
+	withFileLock(path, !a.isPrivateDictPathForApp(path), func(locked bool, lockErr error) {
 		if !locked {
 			printLockError(a.err, path, lockErr)
 			ret = 2
@@ -383,14 +402,14 @@ func (a *app) removeShortcut(sc scope, args []string) int {
 			ret = 2
 			return
 		}
-		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã xóa %q khỏi %s.", args[0], label)))
+		fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã xóa %q khỏi %s.", sanitizeTerminalText(args[0]), label)))
 		ret = 0
 	})
 	return ret
 }
 
 func (a *app) printMissingKeyError(key, label string, items map[string]string) {
-	fmt.Fprintf(a.err, "Key %q không tồn tại trong %s.\n", key, label)
+	fmt.Fprintf(a.err, "Key %q không tồn tại trong %s.\n", sanitizeTerminalText(key), label)
 	if suggestions := suggestSimilar(key, sortedKeys(items), 3); len(suggestions) > 0 {
 		fmt.Fprintln(a.err, formatSuggestions(suggestions))
 	}
@@ -570,7 +589,7 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 		keys := filteredPerDict[i]
 		if len(keys) == 0 {
 			if filter != "" {
-				fmt.Fprintf(a.out, "  %s\n", st.dim(fmt.Sprintf("(không tìm thấy shortcut khớp %q)", filter)))
+				fmt.Fprintf(a.out, "  %s\n", st.dim(fmt.Sprintf("(không tìm thấy shortcut khớp %q)", sanitizeTerminalText(filter))))
 			} else {
 				fmt.Fprintf(a.out, "  %s\n", st.dim("(trống)"))
 			}
@@ -968,6 +987,13 @@ func (a *app) showLog(sc scope, args []string) int {
 		return 0
 	}
 
+	if limit == 0 {
+		if asJSON {
+			return a.writeJSON([]logEntry{})
+		}
+		return 0
+	}
+
 	var lines []string
 	var readErr error
 	var wasLocked bool
@@ -975,7 +1001,7 @@ func (a *app) showLog(sc scope, args []string) int {
 	withLogLock(path, func(locked bool, lErr error) {
 		wasLocked = locked
 		lockErr = lErr
-		if limit == 0 || !locked {
+		if !locked {
 			return
 		}
 		if limit > 0 {
@@ -991,7 +1017,7 @@ func (a *app) showLog(sc scope, args []string) int {
 			}
 		}
 	})
-	if limit != 0 && !wasLocked && !errors.Is(lockErr, os.ErrNotExist) {
+	if !wasLocked && !errors.Is(lockErr, os.ErrNotExist) {
 		printLockError(a.err, path, lockErr)
 		return 2
 	}
@@ -1006,14 +1032,35 @@ func (a *app) showLog(sc scope, args []string) int {
 		}
 		return a.writeJSON(entries)
 	}
-	if len(lines) == 0 && limit != 0 {
+	if len(lines) == 0 {
 		fmt.Fprintln(a.out, "Chưa có log.")
 		return 0
 	}
 	for _, line := range lines {
-		fmt.Fprintln(a.out, line)
+		fmt.Fprintln(a.out, sanitizeLogDisplayLine(line))
 	}
 	return 0
+}
+
+func sanitizeLogDisplayLine(line string) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	for _, r := range line {
+		if r < 0x20 || r == 0x7f {
+			if r == '\t' {
+				b.WriteRune(r)
+			} else {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			}
+		} else if unicode.IsControl(r) || r == 0x0085 || r == 0x061c ||
+			r == 0x200e || r == 0x200f || r == 0x2028 || r == 0x2029 ||
+			(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func (a *app) logPath(sc scope) (string, string, int) {
@@ -1345,9 +1392,9 @@ func printLockError(errOut io.Writer, path string, lockErr error) {
 	fmt.Fprintf(errOut, "Không lấy được khóa cho %s (đang có tiến trình khác cập nhật).\n", path)
 }
 
-func withFileLock(path string, fn func(locked bool, lockErr error)) {
+func withFileLock(path string, followSymlink bool, fn func(locked bool, lockErr error)) {
 	lockTarget := path
-	if !isPrivateDictPath(path) {
+	if followSymlink {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if resolved, rErr := filepath.EvalSymlinks(path); rErr == nil {
 				lockTarget = resolved
@@ -1356,15 +1403,15 @@ func withFileLock(path string, fn func(locked bool, lockErr error)) {
 	}
 	lockPath := lockTarget + ".lock"
 	const (
-		maxAttempts    = 320
 		maxPermRetries = 40
 		staleTimeout   = 5 * time.Second
 	)
-	ownerToken := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	deadline := time.Now().Add(staleTimeout + time.Second)
+	ownerToken := fmt.Sprintf("%d-%d-%d", os.Getpid(), time.Now().UnixNano(), lockOwnerSeq.Add(1))
 	acquired := false
 	permRetries := 0
 	var lastErr error
-	for i := 0; i < maxAttempts; i++ {
+	for i := 0; time.Now().Before(deadline); i++ {
 		lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			_, _ = lf.WriteString(ownerToken)
@@ -1407,7 +1454,7 @@ func withFileLock(path string, fn func(locked bool, lockErr error)) {
 }
 
 func withLogLock(path string, fn func(locked bool, lockErr error)) {
-	withFileLock(path, fn)
+	withFileLock(path, false, fn)
 }
 
 func (a *app) logRecord(sc scope, status, key string, code int, command string) {
@@ -1428,7 +1475,7 @@ func (a *app) logRecord(sc scope, status, key string, code int, command string) 
 		fmt.Fprintf(a.err, "Cảnh báo: bỏ qua ghi log vì %s là symlink.\n", path)
 		return
 	}
-	line := fmt.Sprintf("[%s] %-5s %-8s exit=%-3d %s\n", time.Now().Format("2006-01-02 15:04:05"), status, key, code, sanitizeLogCommand(command))
+	line := fmt.Sprintf("[%s] %-5s %-8s exit=%-3d %s\n", time.Now().Format("2006-01-02 15:04:05"), sanitizeLogCommand(status), sanitizeLogCommand(key), code, sanitizeLogCommand(command))
 	withLogLock(path, func(locked bool, lockErr error) {
 		if !locked {
 			if lockErr != nil {

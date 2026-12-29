@@ -1,17 +1,17 @@
-# Báo cáo QA & Hiệu năng — SCLI `0.1.7`
+# Báo cáo QA & Hiệu năng — SCLI `0.1.8`
 
 ← Quay lại [README.md](../README.md) · Đặc tả AI: [README_FOR_AI.json](../README_FOR_AI.json) · Đánh giá Agent: [AGENT_BENCHMARK.md](AGENT_BENCHMARK.md) · Cải tiến: [IMPROVEMENT_REPORT.md](IMPROVEMENT_REPORT.md)
 
-- **Ngày thực hiện:** 2026-12-27 *(chạy lại sau khi nâng phiên bản lên `0.1.7`, hoàn tất 2 đợt kiểm toán toàn repo 50/50 file & sửa hồi quy NTFS lock)*
-- **Phiên bản:** `0.1.7` (tổng hợp toàn bộ bản sửa `0.1.6` và đồng bộ `0.1.7` tại [IMPROVEMENT_REPORT.md](IMPROVEMENT_REPORT.md))
-- **Binary kiểm thử:** `scli.exe` (`scli 0.1.7`, `windows/amd64`, **7.987.712 bytes ≈ 7,62 MiB**, Go `go1.27.5`, build `-trimpath -ldflags "-s -w"`)
-- **Đồng bộ tài liệu:** Mốc số liệu (`0.1.7`, `7.987.712 bytes`, `203 / 203 PASS · 0 WARN · 0 FAIL`, `2026-12-27`) đã được đồng bộ 1:1 với [README_FOR_AI.json](../README_FOR_AI.json) (`qa_status`, `docs`, `gotchas`) và [AGENT_BENCHMARK.md](AGENT_BENCHMARK.md).
-- **Cách ly:** Copy binary sang sandbox tạm (`%TEMP%\scli-qa-017-*`) với `USERPROFILE`/`HOME` giả; không chạm tới `public.toml`, `log.txt`, `.scli/` hay User `PATH` thật; đã tự xóa sạch sau khi chạy (`CLEANED=True`, `LEFTOVER_QA_DIRS=0`).
+- **Ngày thực hiện:** 2026-12-29 *(chạy lại sau đợt kiểm toán 50/50 file của `0.1.7`, vá toàn bộ mục `HIGH`/`MEDIUM`/`LOW` & nâng lên `0.1.8`)*
+- **Phiên bản:** `0.1.8` (tổng hợp toàn bộ bản sửa `0.1.6`–`0.1.8` tại [IMPROVEMENT_REPORT.md](IMPROVEMENT_REPORT.md))
+- **Binary kiểm thử:** `scli.exe` (`scli 0.1.8`, `windows/amd64`, **7.997.952 bytes ≈ 7,63 MiB**, Go `go1.27.5`, build `-trimpath -ldflags "-s -w"`)
+- **Đồng bộ tài liệu:** Mốc số liệu (`0.1.8`, `7.997.952 bytes`, `203 / 203 PASS · 0 WARN · 0 FAIL`, `2026-12-29`) đã được đồng bộ 1:1 với [README_FOR_AI.json](../README_FOR_AI.json) (`qa_status`, `docs`, `gotchas`) và [AGENT_BENCHMARK.md](AGENT_BENCHMARK.md).
+- **Cách ly:** Copy binary sang sandbox tạm (`%TEMP%\scli-qa-018-*`) với `USERPROFILE`/`HOME` giả; không chạm tới `public.toml`, `log.txt`, `.scli/` hay User `PATH` thật; đã tự xóa sạch sau khi chạy (`CLEANED=True`, `LEFTOVER_QA_DIRS=0`).
 - **Phạm vi:** **203 kiểm thử E2E hợp nhất** (mở rộng từ `81` ở `0.1.5`, `2,5×`), thêm đối chiếu schema `README_FOR_AI.json`, stress scale **`2.000` shortcut**, concurrency **`32× CMD` + `Mixed 16`** với kiểm regex chặt toàn dòng log, và cross-build đủ **6 target**.
 
 ---
 
-## 1. Các lỗi / điểm `WARN` đã sửa ở mốc `0.1.6` (mang sang `0.1.7`)
+## 1. Các lỗi / điểm `WARN` đã sửa ở mốc `0.1.6` (mang sang `0.1.8`)
 
 | # | Vấn đề phát hiện ở vòng QA `0.1.6` đầu | Cách sửa | File sửa |
 | :---: | --- | --- | --- |
@@ -27,14 +27,14 @@
 
 ## 2. Tổng quan kết quả QA
 
-- **Kiểm tra tĩnh & Unit/Fuzz (`gofmt -l .`, `go vet ./...`, `go test -count=1 ./...`):** **PASS 100%** — **35 / 35 `Test*`** + **4 / 4 `Fuzz*` seeds** (`scli/internal/cli`: **5,975 s** sau khi nâng `0.1.7`)
-- **Fuzz smoke (`-fuzztime=3s` mỗi hàm, chạy ngay trước bản vá lock NTFS):** **4 / 4 PASS** (`FuzzParsePlaceholders`: 20.611 execs · `FuzzValidatePlaceholders`: 52.879 execs · `FuzzExpandDetailed`: 21.899 execs · `FuzzLoadDictContent`: 13.098 execs)
-- **Kiểm tra cú pháp script & XML:** `bash -n scripts/build.sh` **PASS** (kiểm thêm override `VERSION=1.2.3-rc.1+build.5`) · PowerShell AST **5 / 5 PASS** · `installer/scli.wxs` XML **PASS** · script `scli completion powershell` PS 5.1 **PASS**
-- **QA End-to-End hợp nhất trên binary thật (`0.1.7`):** **203 / 203 PASS · 0 WARN · 0 FAIL**
+- **Kiểm tra tĩnh & Unit/Fuzz (`gofmt -l .`, `go vet ./...`, `go test -count=1 ./...`):** **PASS 100%** — **35 / 35 `Test*`** (+ subtest `v018_audit_regressions`) + **4 / 4 `Fuzz*` seeds** (`scli/internal/cli`: **10,982 s**)
+- **Fuzz smoke (`-fuzztime=3s` mỗi hàm):** **4 / 4 PASS** (`FuzzParsePlaceholders`: 1.035 execs · `FuzzValidatePlaceholders`: 26.423 execs · `FuzzExpandDetailed`: 21.915 execs · `FuzzLoadDictContent`: 10.714 execs)
+- **Kiểm tra cú pháp script, XML & MSI:** Git Bash `bash -n scripts/build.sh` **PASS** · PowerShell AST **5 / 5 PASS** · `installer/scli.wxs` XML **PASS** · `wix.exe build -arch x64` **PASS (`exit=0`)** · `GOOS=linux go test -c` **PASS**
+- **QA End-to-End hợp nhất trên binary thật (`0.1.8`):** **203 / 203 PASS · 0 WARN · 0 FAIL**
 
 | Nhóm kiểm thử | Kết quả | Nội dung chính |
 | --- | :---: | --- |
-| `Core` | 12 / 12 | `version`/`-V`/`--version` (`0.1.7`), help không đối số, chặn `-g -p`/`-p -g`, chặn cờ scope/toàn cục đứng lẻ, `--no-color`/`NO_COLOR`/`SCLI_NO_COLOR`, bỏ `rn`/`rm`, cờ toàn cục sau lệnh |
+| `Core` | 12 / 12 | `version`/`-V`/`--version` (`0.1.8`), help không đối số, chặn `-g -p`/`-p -g`, chặn cờ scope/toàn cục đứng lẻ, `--no-color`/`NO_COLOR`/`SCLI_NO_COLOR`, bỏ `rn`/`rm`, cờ toàn cục sau lệnh |
 | `Help` & `AI Spec` | 24 / 24 | Đầy đủ `<cmd> --help` & `help <cmd>` cho 16 lệnh (gồm `version`, `-V`, `--version -h`), `completion` nhắc `pwsh`, `help unknown`, root help có `--log`/`SECRET(`, `Version == README_FOR_AI.json`, đối chiếu schema JSON của `list`/`which`/`log`/`doctor` |
 | `UX` | 4 / 4 | `log --json` không còn khoảng trắng đầu, `hello` in 1 dòng trên PS, `__complete completion` có `pwsh`, `tutorial --basic --auto` có `stderr` rỗng |
 | `Schema` | 4 / 4 | Không còn `[_id]`, `list --json` và `which --json` không có `id`, `id:1` không còn xử lý như ID |
@@ -65,23 +65,23 @@
 
 | Kịch bản | Shell | Thuần nhập (Median) | `scli` (Median) | `Δ` (`scli − raw`) | Tỉ lệ (`scli / raw`) | Min – Max (`scli`) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Lệnh đơn `echo hello` | `cmd.exe` | **15,14 ms** | **58,54 ms** | +43,40 ms | 3,87× | 51,87 – 67,74 ms |
-| Lệnh đơn `echo hello` (`--no-log`) | `cmd.exe` | **15,14 ms** | **43,70 ms** | +28,55 ms | 2,89× | 42,26 – 44,97 ms |
-| Lệnh đơn `echo hello` | Git Bash | **44,43 ms** | **81,10 ms** | +36,67 ms | 1,83× | 74,07 – 154,47 ms |
-| Lệnh đơn `echo hello` | PS (`-NoProfile`) | **463,79 ms** | **503,36 ms** | +39,57 ms | 1,09× | 494,85 – 558,43 ms |
-| Tham số dài 500 ký tự | `cmd.exe` | **15,27 ms** | **55,34 ms** | +40,07 ms | 3,63× | 50,89 – 59,78 ms |
-| Tham số dài 500 ký tự | Git Bash | **43,50 ms** | **86,94 ms** | +43,43 ms | 2,00× | 75,97 – 94,05 ms |
-| Tham số dài 500 ký tự | PS (`-NoProfile`) | **461,23 ms** | **499,57 ms** | +38,34 ms | 1,08× | 495,46 – 523,26 ms |
+| Lệnh đơn `echo hello` | `cmd.exe` | **21,76 ms** | **67,98 ms** | +46,22 ms | 3,12× | 61,31 – 83,04 ms |
+| Lệnh đơn `echo hello` (`--no-log`) | `cmd.exe` | **21,76 ms** | **52,49 ms** | +30,73 ms | 2,41× | 48,02 – 60,01 ms |
+| Lệnh đơn `echo hello` | Git Bash | **54,36 ms** | **106,46 ms** | +52,10 ms | 1,96× | 98,59 – 152,52 ms |
+| Lệnh đơn `echo hello` | PS (`-NoProfile`) | **573,54 ms** | **570,79 ms** | −2,75 ms | 1,00× | 535,73 – 669,28 ms |
+| Tham số dài 500 ký tự | `cmd.exe` | **19,71 ms** | **60,93 ms** | +41,22 ms | 3,09× | 52,98 – 70,55 ms |
+| Tham số dài 500 ký tự | Git Bash | **52,79 ms** | **93,20 ms** | +40,41 ms | 1,77× | 83,78 – 100,56 ms |
+| Tham số dài 500 ký tự | PS (`-NoProfile`) | **552,96 ms** | **560,77 ms** | +7,81 ms | 1,01× | 543,83 – 599,09 ms |
 
 ### Chi phí nội bộ thuần `scli` (không gọi shell con)
 
 | Lệnh | Min (ms) | Median (ms) | Max (ms) |
 | --- | ---: | ---: | ---: |
-| `scli version` | 18,19 | **19,51** | 20,90 |
-| `scli hello -s` | 17,44 | **19,66** | 24,58 |
-| `scli longmsg -t` (500 ký tự) | 28,63 | **30,65** | 34,55 |
+| `scli version` | 20,48 | **26,05** | 27,74 |
+| `scli hello -s` | 24,33 | **26,50** | 28,10 |
+| `scli longmsg -t` (500 ký tự) | 32,28 | **33,77** | 36,17 |
 
-- **Overhead thực của `scli`:** ổn định quanh **~29–43 ms** (phần ghi log + lock kèm owner token trên CMD chiếm **~14,84 ms**). Trên PowerShell, chi phí khởi động CLR (~461–464 ms) áp đảo nên `scli` chỉ chênh **+8–9%**.
+- **Overhead thực của `scli`:** ổn định quanh **~31–52 ms** (phần ghi log + lock kèm owner token atomic trên CMD chiếm **~15,49 ms**). Trên PowerShell, chi phí khởi động CLR (~553–574 ms) áp đảo nên `scli` gần như tương đương thuần nhập (**1,00–1,01×**).
 
 ---
 
@@ -91,20 +91,20 @@ Dữ liệu kiểm thử (`cmd_XXXX = 'echo item_XXXX'`, không có bảng ID): 
 
 | Thao tác | 1.000 (Min / **Median** / Max) | 2.000 (Min / **Median** / Max) | Chênh lệch khi ×2 quy mô |
 | --- | ---: | ---: | ---: |
-| `list` | 25,30 / **27,39** / 35,49 ms | 27,31 / **30,11** / 36,36 ms | +2,73 ms |
-| `list -v` | 25,08 / **25,94** / 31,63 ms | 30,02 / **33,73** / 35,78 ms | +7,79 ms |
-| `list --json` | 26,23 / **28,17** / 62,04 ms | 28,58 / **31,07** / 47,02 ms | +2,89 ms |
-| `list deploy` (lọc từ khóa) | 23,23 / **24,23** / 25,90 ms | 25,12 / **27,63** / 31,37 ms | +3,40 ms |
-| `which` (giữa file) | 20,80 / **22,12** / 25,56 ms | 24,75 / **26,52** / 31,31 ms | +4,40 ms |
-| `doctor --json` | 51,48 / **54,20** / 63,22 ms | 49,92 / **56,85** / 63,13 ms | +2,65 ms |
-| `__complete cmd_09` | 21,57 / **24,55** / 28,24 ms | 23,52 / **27,72** / 33,83 ms | +3,17 ms |
-| `dry_run` (`-t --skip`) | 29,74 / **33,53** / 39,52 ms | 33,79 / **36,27** / 41,81 ms | +2,74 ms |
-| Typo suggest (Levenshtein) | 29,81 / **34,26** / 60,96 ms | 34,11 / **38,45** / 41,96 ms | +4,19 ms |
-| `add` *(atomic + verify)* | 35,88 / **43,61** / 63,50 ms | 38,58 / **42,87** / 49,47 ms | −0,74 ms |
-| `set -y` *(atomic + verify)* | 31,77 / **37,78** / 45,38 ms | 38,36 / **42,43** / 51,70 ms | +4,66 ms |
-| `remove` *(atomic + verify)* | 30,47 / **39,48** / 54,49 ms | 41,89 / **45,13** / 154,16 ms | +5,66 ms |
+| `list` | 25,22 / **29,59** / 33,73 ms | 31,83 / **35,47** / 77,37 ms | +5,87 ms |
+| `list -v` | 29,80 / **32,16** / 35,15 ms | 32,14 / **34,56** / 40,88 ms | +2,39 ms |
+| `list --json` | 27,13 / **32,69** / 37,01 ms | 36,41 / **41,66** / 44,36 ms | +8,97 ms |
+| `list deploy` (lọc từ khóa) | 26,11 / **27,41** / 31,65 ms | 26,46 / **27,62** / 35,62 ms | +0,21 ms |
+| `which` (giữa file) | 26,79 / **29,26** / 41,47 ms | 27,67 / **31,85** / 34,96 ms | +2,59 ms |
+| `doctor --json` | 56,36 / **63,63** / 70,22 ms | 60,10 / **64,66** / 68,58 ms | +1,03 ms |
+| `__complete cmd_09` | 23,34 / **26,05** / 30,42 ms | 29,07 / **33,65** / 39,80 ms | +7,60 ms |
+| `dry_run` (`-t --skip`) | 38,60 / **41,97** / 49,21 ms | 36,56 / **41,10** / 48,83 ms | −0,87 ms |
+| Typo suggest (Levenshtein) | 32,52 / **35,58** / 40,88 ms | 42,28 / **45,61** / 50,05 ms | +10,04 ms |
+| `add` *(atomic + verify)* | 43,71 / **48,68** / 58,88 ms | 49,27 / **52,51** / 59,22 ms | +3,83 ms |
+| `set -y` *(atomic + verify)* | 38,02 / **42,80** / 43,95 ms | 43,87 / **52,00** / 62,48 ms | +9,19 ms |
+| `remove` *(atomic + verify)* | 39,50 / **44,17** / 54,20 ms | 44,85 / **52,95** / 60,15 ms | +8,78 ms |
 
-> Nhân đôi quy mô từ **1.000 → 2.000 shortcut** chỉ chênh **−0,74 đến +7,79 ms** (gần như tuyến tính/ổn định trong biên dao động hệ thống).
+> Nhân đôi quy mô từ **1.000 → 2.000 shortcut** chỉ chênh **−0,87 đến +10,04 ms** (gần như tuyến tính/ổn định trong biên dao động hệ thống).
 
 ---
 
@@ -114,35 +114,35 @@ Tất cả tiến trình được đồng bộ qua barrier UTC và gọi qua **t
 
 | Đợt chạy | Số shell | OK / Log / Hỏng | Wall-clock (ms) | Min (ms) | Median (ms) | Max (ms) | Tỉ lệ `Max/Min` |
 | --- | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
-| 4× CMD | 4 | **4/4 · 4/4 · 0** | **207,87** | 143,39 | 165,49 | 188,44 | **1,31×** |
-| 8× CMD | 8 | **8/8 · 8/8 · 0** | **306,55** | 186,62 | 241,04 | 295,25 | **1,58×** |
-| 16× CMD | 16 | **16/16 · 16/16 · 0** | **651,75** | 258,33 | 509,98 | 629,33 | **2,44×** |
-| 24× CMD | 24 | **24/24 · 24/24 · 0** | **1.040,70** | 366,04 | 852,42 | 1.022,59 | **2,79×** |
-| **32× CMD (stress cực đại)** | 32 | **32/32 · 32/32 · 0** | **1.539,79** | 510,84 | 1.304,38 | 1.518,63 | **2,97×** |
-| 4× PowerShell | 4 | **4/4 · 4/4 · 0** | **1.400,94** | 1.315,59 | 1.347,50 | 1.388,56 | **1,06×** |
-| 6× Git Bash | 6 | **6/6 · 6/6 · 0** | **267,27** | 183,66 | 225,39 | 260,06 | **1,42×** |
-| **Mixed 16** (`6×CMD+4×PS+6×Bash`) | 16 | **16/16 · 16/16 · 0** | **1.934,60** | 389,74 | 811,23 | 1.912,04 | **4,91×** |
+| 4× CMD | 4 | **4/4 · 4/4 · 0** | **222,65** | 158,90 | 177,82 | 204,75 | **1,29×** |
+| 8× CMD | 8 | **8/8 · 8/8 · 0** | **345,59** | 218,77 | 273,87 | 337,41 | **1,54×** |
+| 16× CMD | 16 | **16/16 · 16/16 · 0** | **675,93** | 278,80 | 531,56 | 665,71 | **2,39×** |
+| 24× CMD | 24 | **24/24 · 24/24 · 0** | **1.096,79** | 334,90 | 774,29 | 1.082,55 | **3,23×** |
+| **32× CMD (stress cực đại)** | 32 | **32/32 · 32/32 · 0** | **1.727,16** | 549,60 | 1.478,04 | 1.706,32 | **3,10×** |
+| 4× PowerShell | 4 | **4/4 · 4/4 · 0** | **1.485,94** | 1.446,41 | 1.464,62 | 1.479,98 | **1,02×** |
+| 6× Git Bash | 6 | **6/6 · 6/6 · 0** | **298,90** | 217,69 | 252,09 | 294,01 | **1,35×** |
+| **Mixed 16** (`6×CMD+4×PS+6×Bash`) | 16 | **16/16 · 16/16 · 0** | **2.231,89** | 495,81 | 1.051,85 | 2.217,75 | **4,47×** |
 
 ### Chi tiết đợt **Mixed 16** (`6× CMD` + `4× PS` + `6× Git Bash`)
 
 | Hạng | Key | Shell | Thời gian chạy | Chênh lệch so với nhanh nhất |
 | :---: | :--- | :--- | ---: | ---: |
-| 1 | `cmd_0003` | CMD | **389,74 ms** | +0,00 ms |
-| 2 | `cmd_0006` | CMD | **530,65 ms** | +140,91 ms |
-| 3 | `cmd_0022` | Git Bash | **630,60 ms** | +240,86 ms |
-| 4 | `cmd_0002` | CMD | **675,79 ms** | +286,05 ms |
-| 5 | `cmd_0025` | Git Bash | **713,85 ms** | +324,11 ms |
-| 6 | `cmd_0001` | CMD | **748,26 ms** | +358,52 ms |
-| 7 | `cmd_0024` | Git Bash | **759,20 ms** | +369,46 ms |
-| 8 | `cmd_0005` | CMD | **798,14 ms** | +408,40 ms |
-| 9 | `cmd_0026` | Git Bash | **824,31 ms** | +434,57 ms |
-| 10 | `cmd_0004` | CMD | **836,98 ms** | +447,24 ms |
-| 11 | `cmd_0023` | Git Bash | **839,56 ms** | +449,82 ms |
-| 12 | `cmd_0021` | Git Bash | **877,52 ms** | +487,78 ms |
-| 13 | `cmd_0014` | PowerShell | **1.869,54 ms** | +1.479,80 ms |
-| 14 | `cmd_0011` | PowerShell | **1.890,13 ms** | +1.500,39 ms |
-| 15 | `cmd_0012` | PowerShell | **1.899,08 ms** | +1.509,34 ms |
-| 16 | `cmd_0013` | PowerShell | **1.912,04 ms** | +1.522,30 ms |
+| 1 | `cmd_0002` | CMD | **495,81 ms** | +0,00 ms |
+| 2 | `cmd_0005` | CMD | **598,79 ms** | +102,98 ms |
+| 3 | `cmd_0003` | CMD | **936,74 ms** | +440,93 ms |
+| 4 | `cmd_0023` | Git Bash | **952,15 ms** | +456,34 ms |
+| 5 | `cmd_0024` | Git Bash | **977,05 ms** | +481,24 ms |
+| 6 | `cmd_0021` | Git Bash | **995,46 ms** | +499,65 ms |
+| 7 | `cmd_0022` | Git Bash | **1.027,62 ms** | +531,81 ms |
+| 8 | `cmd_0004` | CMD | **1.042,99 ms** | +547,18 ms |
+| 9 | `cmd_0001` | CMD | **1.060,72 ms** | +564,91 ms |
+| 10 | `cmd_0025` | Git Bash | **1.087,45 ms** | +591,64 ms |
+| 11 | `cmd_0006` | CMD | **1.101,13 ms** | +605,32 ms |
+| 12 | `cmd_0026` | Git Bash | **1.116,21 ms** | +620,40 ms |
+| 13 | `cmd_0013` | PowerShell | **2.149,07 ms** | +1.653,26 ms |
+| 14 | `cmd_0014` | PowerShell | **2.170,44 ms** | +1.674,63 ms |
+| 15 | `cmd_0011` | PowerShell | **2.200,32 ms** | +1.704,51 ms |
+| 16 | `cmd_0012` | PowerShell | **2.217,75 ms** | +1.721,94 ms |
 
 ---
 
@@ -150,12 +150,12 @@ Tất cả tiến trình được đồng bộ qua barrier UTC và gọi qua **t
 
 | Target | Exit | Dung lượng | Kiểm tra Mach-O |
 | --- | :---: | ---: | --- |
-| `linux/amd64` | `0` | 7.708.832 bytes | — |
+| `linux/amd64` | `0` | 7.717.024 bytes | — |
 | `linux/arm64` | `0` | 7.143.584 bytes | — |
-| `darwin/amd64` | `0` | 7.860.832 bytes | `LC_UUID=True` · `LC_CODE_SIGNATURE=False` |
+| `darwin/amd64` | `0` | 7.869.024 bytes | `LC_UUID=True` · `LC_CODE_SIGNATURE=False` |
 | `darwin/arm64` | `0` | 7.261.426 bytes | `LC_UUID=True` · `LC_CODE_SIGNATURE=True` |
-| `windows/amd64` | `0` | 7.987.712 bytes | — |
-| `windows/arm64` | `0` | 7.233.536 bytes | — |
+| `windows/amd64` | `0` | 7.997.952 bytes | — |
+| `windows/arm64` | `0` | 7.241.728 bytes | — |
 
 ---
 

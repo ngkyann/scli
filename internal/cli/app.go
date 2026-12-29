@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	defaultVersion    = "0.1.7"
+	defaultVersion    = "0.1.8"
 	defaultRepository = "https://github.com/ngkyann/scli"
 )
 
@@ -156,7 +156,7 @@ dispatch:
 	argv := args[1:]
 	switch cmd {
 	case "__complete":
-		return a.hiddenComplete(argv)
+		return a.hiddenComplete(sc, argv)
 	case "help", "-h", "--help":
 		if len(argv) == 1 {
 			if a.printSubcommandHelp(argv[0]) {
@@ -174,7 +174,7 @@ dispatch:
 			return 0
 		}
 		if len(argv) != 0 {
-			fmt.Fprintf(a.err, "Tham số version không hợp lệ: %s\n", strings.Join(argv, " "))
+			fmt.Fprintf(a.err, "Tham số version không hợp lệ: %s\n", sanitizeTerminalText(strings.Join(argv, " ")))
 			return 2
 		}
 		fmt.Fprintf(a.out, "scli %s\n", a.appVersion())

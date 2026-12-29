@@ -94,7 +94,7 @@ scli tutorial --exit     # Dọn sạch sandbox cũ nếu còn sót
 | [docs/COMMAND_LISTS.md](docs/COMMAND_LISTS.md) | Cú pháp, phạm vi, bảng đầy đủ lệnh, placeholder (data/raw/secret), flag chạy thử & exit code |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Public/Private, bảo mật secret, ma trận tương thích shell, biến môi trường, log & Tab completion |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Build từ source, WiX v7 MSI, fuzz testing, CI/CD, Build Provenance, WinGet & cấu trúc repo |
-| [docs/IMPROVEMENT_REPORT.md](docs/IMPROVEMENT_REPORT.md) | Lịch sử cải tiến qua các phiên bản (tới `0.1.7`) |
+| [docs/IMPROVEMENT_REPORT.md](docs/IMPROVEMENT_REPORT.md) | Lịch sử cải tiến qua các phiên bản (tới `0.1.8`) |
 | [docs/MANUAL_QA_REPORT.md](docs/MANUAL_QA_REPORT.md) | Báo cáo QA cô lập, bảo mật injection, hiệu năng, scale `2.000` shortcut & concurrency |
 | [docs/AGENT_BENCHMARK.md](docs/AGENT_BENCHMARK.md) | Bài toán tính toán token CLI cho AI agent (có vs không có `scli`), điểm hòa vốn & hiệu quả tích lũy |
 | [README_FOR_AI.json](README_FOR_AI.json) | Đặc tả JSON tối ưu token dành cho AI agent (cú pháp, quy tắc, schema, bẫy thường gặp) |

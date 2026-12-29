@@ -25,19 +25,19 @@ func (a *app) completion(args []string) int {
 	case "powershell", "pwsh":
 		fmt.Fprint(a.out, powershellCompletionScript)
 	default:
-		fmt.Fprintf(a.err, "Shell không được hỗ trợ: %q (chọn: bash, zsh, fish, powershell, pwsh)\n", args[0])
+		fmt.Fprintf(a.err, "Shell không được hỗ trợ: %q (chọn: bash, zsh, fish, powershell, pwsh)\n", sanitizeTerminalText(args[0]))
 		return 2
 	}
 	return 0
 }
 
-func (a *app) hiddenComplete(args []string) int {
+func (a *app) hiddenComplete(initialScope scope, args []string) int {
 	trailingEmpty := false
 	if len(args) > 0 && args[0] == "--trailing-empty" {
 		trailingEmpty = true
 		args = args[1:]
 	}
-	sc := scopeDefault
+	sc := initialScope
 	filtered := make([]string, 0, len(args)+1)
 	i := 0
 	for i < len(args) {
@@ -147,6 +147,7 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 		hasClear := false
 		hasExport := false
 		hasLines := false
+		hasJSON := false
 		hasExportPath := false
 		for _, w := range prev {
 			if w == "-c" || w == "--clear" {
@@ -155,6 +156,8 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 				hasExport = true
 			} else if w == "-n" || w == "--lines" || w == "--n" {
 				hasLines = true
+			} else if w == "--json" {
+				hasJSON = true
 			} else if w == "-o" || w == "--output" || strings.HasPrefix(w, "PATH=") {
 				hasExportPath = true
 			}
@@ -174,8 +177,14 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 			}
 			return filterPrefixUnique([]string{"-o", "--output", "PATH=", "-h", "--help"}, prefix)
 		}
+		if hasLines && hasJSON {
+			return filterPrefixUnique([]string{"-h", "--help"}, prefix)
+		}
 		if hasLines {
 			return filterPrefixUnique([]string{"--json", "-h", "--help"}, prefix)
+		}
+		if hasJSON {
+			return filterPrefixUnique([]string{"-n", "--lines", "-h", "--help"}, prefix)
 		}
 		return filterPrefixUnique([]string{"-n", "--lines", "-c", "--clear", "-e", "--export", "--json", "-h", "--help"}, prefix)
 	case "update":

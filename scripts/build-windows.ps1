@@ -44,17 +44,17 @@ $prevGOOS = $env:GOOS
 $prevGOARCH = $env:GOARCH
 $prevCGO = $env:CGO_ENABLED
 try {
-  $env:GOOS = 'windows'
-  $env:GOARCH = ''
-  $env:CGO_ENABLED = '0'
-
   Write-Host 'Verifying Go dependencies...'
   go mod verify
   if ($LASTEXITCODE -ne 0) { throw "go mod verify failed: $LASTEXITCODE" }
 
-  Write-Host 'Running tests...'
+  Write-Host 'Running tests (host platform)...'
   go test ./...
   if ($LASTEXITCODE -ne 0) { throw "go test failed: $LASTEXITCODE" }
+
+  $env:GOOS = 'windows'
+  $env:GOARCH = ''
+  $env:CGO_ENABLED = '0'
 
   Write-Host "Building SCLI $Version for Windows..."
   go build -trimpath `

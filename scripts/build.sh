@@ -11,9 +11,9 @@ elif [ -n "$USER_VERSION" ]; then
 elif [ -n "${VERSION_OVERRIDE:-}" ]; then
   VERSION="$VERSION_OVERRIDE"
 else
-  VERSION=$(tr -d '\r\n[:space:]' < Version | sed '1s/^\xef\xbb\xbf//')
+  VERSION=$(tr -d '\r\n[:space:]' < Version | LC_ALL=C sed "1s/^$(printf '\357\273\277')//")
 fi
-VERSION=$(printf '%s' "$VERSION" | tr -d '\r\n[:space:]' | sed '1s/^\xef\xbb\xbf//; s/^[vV]//')
+VERSION=$(printf '%s' "$VERSION" | tr -d '\r\n[:space:]' | LC_ALL=C sed "1s/^$(printf '\357\273\277')//; s/^[vV]//")
 case "$VERSION" in
   ''|*[[:space:]\"\']*)
     echo "Invalid version '$VERSION'." >&2
