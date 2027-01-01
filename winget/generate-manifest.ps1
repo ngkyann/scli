@@ -19,7 +19,7 @@ if (-not $Version) {
 }
 $Version = $Version.Trim().TrimStart([char]0xFEFF) -replace '^v', ''
 if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
-    throw "Invalid version '$Version'. Expected semantic version such as 0.1.8 (no leading zeros)."
+    throw "Invalid version '$Version'. Expected semantic version such as 0.1.9 (no leading zeros)."
 }
 
 $RepoUrl = 'https://github.com/ngkyann/scli'
@@ -169,7 +169,6 @@ Installers:
     AppsAndFeaturesEntries:
       - DisplayName: SCLI
         Publisher: ngkyann
-        DisplayVersion: $Version
         ProductCode: '$X64ProductCode'
         UpgradeCode: '$UpgradeCode'
   - Architecture: arm64
@@ -179,7 +178,6 @@ Installers:
     AppsAndFeaturesEntries:
       - DisplayName: SCLI
         Publisher: ngkyann
-        DisplayVersion: $Version
         ProductCode: '$Arm64ProductCode'
         UpgradeCode: '$UpgradeCode'
 ManifestType: installer

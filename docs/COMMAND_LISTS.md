@@ -12,9 +12,7 @@ scli [--public|--private] [--no-color] <lệnh> [flag] [tham số]
 | --- | --- |
 | `-g`, `--public`, `--global` | Chỉ thao tác trên từ điển Public |
 | `-p`, `--private` | Chỉ thao tác trên từ điển Private |
-| `--no-color` | Tắt màu ANSI (hoặc đặt biến `NO_COLOR` / `SCLI_NO_COLOR`) |
-
-> **Quan trọng:** Các cờ toàn cục (`-g`/`--public`/`--global`, `-p`/`--private`, `--no-color`) **phải đặt ngay sau `scli` và trước `<lệnh>`**. Không thể dùng `-g` và `-p` cùng lúc.
+| `--no-color` | Tắt màu ANSI (hoặc đặt biến `NO_COLOR`) |
 
 Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi mới tới **Public**.
 
@@ -32,17 +30,17 @@ Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi m�
 | `scli edit [--no-log\|--log] <key>` | Sửa lệnh tương tác hoặc bật/tắt logging cho shortcut |
 | `scli rename old = new` | Đổi tên shortcut (giữ nguyên trạng thái `_no_log`) |
 | `scli remove <key>` | Xóa shortcut |
-| `scli list [-v\|-e] [--json] [từ_khóa]` | Liệt kê (`--view`), lọc theo từ khóa, xuất JSON hoặc mở file dict (`--edit`; không kết hợp `-e` với `-v`/`--json`/từ khóa) |
-| `scli which [--json] <key>` | Xem scope, file nguồn, lệnh gốc (đã che secret), logging (khi tắt), placeholder và override |
-| `scli log [-n N\|-c\|-e\|--json]` | Xem (`--lines N`, `-n 0` in rỗng), xóa hẳn file + backup (`--clear`), export (`--export` với `-o`/`--output FILE` hoặc `PATH=FILE`, mặc định `~/Downloads/scli-log-YYYY-MM-DD.txt`) hoặc xuất JSON; không kết hợp `-c`/`-e` với `-n`/`--json` |
-| `scli doctor [--json]` | Kiểm tra PATH, symlink hỏng, quyền `.scli`/`private.toml`/`log.txt` (Unix), shell, editor, TOML và log |
+| `scli list [-v\|-e] [--json] [từ_khóa]` | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở file dict |
+| `scli which [--json] <key>` | Xem scope, file nguồn, lệnh gốc, logging, placeholder và override |
+| `scli log [-n N\|-c\|-e\|--json]` | Xem log (đọc cả bản xoay vòng), xóa, export (`-o FILE` hoặc `PATH=FILE`) hoặc xuất JSON |
+| `scli doctor [--json]` | Kiểm tra PATH, symlink hỏng, quyền `.scli`, shell, editor, TOML và log |
 | `scli completion <shell>` | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`, `pwsh`) |
-| `scli tutorial [flag]` | Thực hành trong môi trường ảo (`--basic`, `--advance`/`--advanced`, `--all`/`-a`, `--auto`/`--no-pause`, `-i`/`--interactive`, `--exit`) |
-| `scli install` | Thêm thư mục SCLI vào User `PATH` trên Windows và tạo `public.toml` mặc định nếu chưa có (exit `2` trên non-Windows) |
-| `scli update [--check]` | Kiểm tra hoặc cập nhật từ GitHub Releases (SemVer + HTTPS allowlist + SHA256 + rollback Windows) |
-| `scli uninstall [-y] [-a]` | Gỡ binary, `public.toml`, `log.txt`, backup và User `PATH` trên Windows (`-a`/`--all` xóa thêm `.scli/` gần nhất dò ngược từ `cwd` và cạnh binary) |
+| `scli tutorial [flag]` | Thực hành trong môi trường ảo (`--basic`, `--advance`, `--all`/`-a`, `--auto`, `-i`/`--interactive`, `--exit`; chỉ cô lập dict/log, lệnh shell vẫn chạy trên máy thật) |
+| `scli install` | Thêm thư mục SCLI vào User `PATH` trên Windows |
+| `scli update [--check]` | Kiểm tra hoặc cập nhật từ GitHub Releases (SemVer + SHA256 + rollback Windows; bản WinGet/MSI nên dùng `winget upgrade`) |
+| `scli uninstall [-y] [-a]` | Gỡ binary, `public.toml`, `log.txt` (`-a`/`--all` xóa thêm `.scli/` cạnh binary, ở `cwd`, và thư mục cha gần nhất) |
 
-> Chạy `scli <key> --help` để xem lệnh gốc (đã che secret default) và danh sách placeholder của một shortcut cụ thể.
+> Chạy `scli <key> --help` hoặc `scli help <key>` để xem lệnh gốc (đã che secret default) và danh sách placeholder của một shortcut cụ thể.
 
 ---
 
@@ -55,11 +53,13 @@ Từ `0.1.4`, SCLI tách bạch **dữ liệu** (mặc định, tự quote/escap
 | `{name}` / `{name=value}` | **Dữ liệu (mặc định):** tự quote/escape cho POSIX (`bash`/`zsh`/`sh`), `fish`, PowerShell, CMD hoặc Nushell |
 | `{!name}` / `{raw:name}` | **Raw command:** chèn nguyên bản vào shell (chỉ dùng khi chủ đích truyền cờ/lệnh) |
 | `{*name}` / `{secret:name}` | **Nhạy cảm:** quote theo shell, nhập ẩn trên TTY, tự ẩn `***` trong log, `-s`, `-t`, `--help`, `which`, `list -v`/`--json` và thông báo lỗi |
-| `{!*name}` / `{*!name}` / `{raw:secret:name}` / `{secret:raw:name}` | **Raw + Nhạy cảm:** chèn nguyên bản khi chạy và ẩn `***` ở mọi đầu ra |
+| `{!*name}` / `{*!name}` | **Raw + Nhạy cảm:** chèn nguyên bản khi chạy và ẩn `***` ở mọi đầu ra |
 | `${ENV_VAR}` | Biến môi trường của shell, được giữ nguyên để shell tự mở rộng |
-| `NUM(1180)` | **Input wrapper** ép kiểu số (hỗ trợ dấu phẩy thập phân `12,9` → `12.9`, không dùng dấu phẩy phân cách hàng nghìn như `1,000`; từ chối `NaN`, `Inf` và chuỗi chứa `_`, `x`/`X`, `p`/`P`) |
-| `STR(text)` | **Input wrapper** giữ nguyên chuỗi bên trong |
-| `SECRET(value)` | **Input wrapper** giữ nguyên chuỗi khi chạy; `***` áp dụng cho giá trị/mặc định của placeholder secret trong `-t`/runtime log, còn chuỗi `SECRET(...)` tĩnh ngoài placeholder hiển thị dạng `SECRET(***)` ở mọi đầu ra *(không tự unwrap ngoài placeholder)* |
+| `NUM(1180)` | Ép kiểu số (hỗ trợ `12,9` → `12.9`; từ chối `NaN`, `Inf`, `_`) |
+| `STR(text)` | Giữ nguyên chuỗi bên trong |
+| `SECRET(value)` | Giữ nguyên chuỗi khi chạy và ép ẩn thành `***` trong log / `-t` |
+| `{@key}` / `{ref:key}` | **Tham chiếu shortcut khác** (tối đa độ sâu 16, chống tham chiếu vòng, kế thừa `_no_log` & che secret). Chỉ tra cứu trong **private hiện tại** hoặc **public** (với `-g` chỉ `public`); không cho phép trỏ `.scli/` ở thư mục khác |
+| `REF(key)` / `@key` | Dùng khi **nhập giá trị placeholder** (hoặc prompt): `REF(key)` luôn báo lỗi nếu thiếu key; `@key` tự tra cứu nếu key tồn tại, ngược lại giữ nguyên literal (vd `@ngkyann`) |
 
 ---
 
@@ -114,7 +114,6 @@ scli tutorial --exit
 ## Exit code
 
 - `0`: thành công.
-- `1`: lỗi cập nhật (`update`), lỗi `install` (Registry/file), gỡ một phần hoặc lỗi pre-delete (`uninstall`), lỗi dọn sandbox (`tutorial --exit`), hoặc `doctor` phát hiện lỗi nghiêm trọng (gồm symlink hỏng chặn `scli`).
-- `2`: lỗi cú pháp, cờ không hợp lệ/xung đột, thiếu key, URL repo lỗi, `install` trên non-Windows, không lấy được lock, hoặc lỗi TOML / placeholder của SCLI.
-- `127`: không khởi chạy được tiến trình shell.
+- `1`: lỗi cập nhật (`update`), gỡ một phần (`uninstall`), hoặc `doctor` phát hiện lỗi cấu hình nghiêm trọng.
+- `2`: lỗi cú pháp, cờ không hợp lệ, thiếu key, hoặc lỗi TOML / placeholder của SCLI.
 - Khi chạy shortcut, SCLI giữ nguyên exit code của tiến trình shell.

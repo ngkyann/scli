@@ -1,8 +1,4 @@
 * text=auto
-.gitattributes text eol=lf
-.gitignore text eol=lf
-go.mod text eol=lf
-go.sum text eol=lf
 *.go text eol=lf
 *.sh text eol=lf
 *.yml text eol=lf
@@ -11,7 +7,3 @@ go.sum text eol=lf
 *.ps1 text eol=crlf
 *.bat text eol=crlf
 *.wxs text eol=lf
-*.toml text eol=lf
-*.json text eol=lf
-Version text eol=lf
-LICENSE text eol=lf

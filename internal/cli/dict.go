@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -30,19 +29,6 @@ func isPrivateDictPath(path string) bool {
 	return base == ".scli"
 }
 
-func (a *app) isPrivateDictPathForApp(path string) bool {
-	clean := filepath.Clean(path)
-	pub := filepath.Clean(a.publicPath())
-	if runtime.GOOS == "windows" {
-		if strings.EqualFold(clean, pub) {
-			return false
-		}
-	} else if clean == pub {
-		return false
-	}
-	return isPrivateDictPath(clean)
-}
-
 func (a *app) publicPath() string {
 	base := filepath.Dir(a.exe)
 	if base == "." || base == "" {
@@ -57,8 +43,8 @@ func (a *app) privatePath() (string, bool) {
 	cur := a.cwd
 	for {
 		dir := filepath.Join(cur, ".scli")
-		info, err := os.Lstat(dir)
-		if err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		info, err := os.Stat(dir)
+		if err == nil && info.IsDir() {
 			return filepath.Join(dir, "private.toml"), true
 		}
 		parent := filepath.Dir(cur)
@@ -94,48 +80,33 @@ func (a *app) initPrivate(args []string) int {
 		return 2
 	}
 	dir := filepath.Join(a.cwd, ".scli")
-	if info, err := os.Lstat(dir); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			fmt.Fprintln(a.err, `Đường dẫn .scli là symlink đã tồn tại; hãy kiểm tra lại trước khi khởi tạo.`)
-			return 2
-		}
+	path := filepath.Join(dir, "private.toml")
+	if info, err := os.Stat(dir); err == nil {
 		if !info.IsDir() {
-			fmt.Fprintln(a.err, `Đã tồn tại file tên .scli (không phải thư mục); vui lòng đổi tên hoặc xóa trước khi chạy "scli init".`)
+			fmt.Fprintln(a.err, "Đường dẫn .scli đã tồn tại nhưng không phải thư mục.")
 			return 2
 		}
-		fmt.Fprintln(a.err, `Thư mục .scli/ đã tồn tại; dùng "scli -p edit <key>" hoặc "scli -p list -e" để sửa.`)
-		return 2
+		if _, pErr := os.Stat(path); pErr == nil {
+			fmt.Fprintln(a.err, `Thư mục .scli/ và private.toml đã tồn tại; dùng "scli -p edit <key>" hoặc "scli -p list -e" để sửa.`)
+			return 2
+		} else if !errors.Is(pErr, os.ErrNotExist) {
+			fmt.Fprintf(a.err, "Không kiểm tra được private.toml: %v\n", pErr)
+			return 2
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(a.err, "Không kiểm tra được .scli/: %v\n", err)
 		return 2
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			fmt.Fprintln(a.err, `Thư mục .scli/ đã tồn tại; dùng "scli -p edit <key>" hoặc "scli -p list -e" để sửa.`)
-			return 2
-		}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fmt.Fprintf(a.err, "Không tạo được .scli/: %v\n", err)
 		return 2
 	}
-	path := filepath.Join(dir, "private.toml")
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(dir, 0o700)
+	}
 	initial := "# Private shortcuts for this project (project-scoped, not encrypted).\n" +
 		"# Do not store passwords, tokens, or API keys directly; use ${ENV_VAR} or {*secret}.\n"
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		_ = os.Remove(dir)
-		fmt.Fprintf(a.err, "Không tạo được private.toml: %v\n", err)
-		return 2
-	}
-	if _, err := f.WriteString(initial); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		_ = os.Remove(dir)
-		fmt.Fprintf(a.err, "Không tạo được private.toml: %v\n", err)
-		return 2
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		_ = os.Remove(dir)
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
 		fmt.Fprintf(a.err, "Không tạo được private.toml: %v\n", err)
 		return 2
 	}
@@ -159,10 +130,10 @@ func (a *app) loadDictState(path string) (dictData, error) {
 		}
 		return dictData{}, err
 	}
-	return decodeDictContent(data)
+	return decodeDictBytes(data)
 }
 
-func decodeDictContent(data []byte) (dictData, error) {
+func decodeDictBytes(data []byte) (dictData, error) {
 	state := dictData{
 		items: map[string]string{},
 		noLog: map[string]bool{},
@@ -209,24 +180,38 @@ func decodeDictContent(data []byte) (dictData, error) {
 }
 
 func (a *app) saveDict(path string, items map[string]string) error {
-	noLog := map[string]bool{}
-	prev, err := a.loadDictState(path)
-	if err != nil {
+	var existing []byte
+	hasExisting := false
+	if data, err := os.ReadFile(path); err == nil {
+		existing = data
+		hasExisting = true
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for k, v := range prev.noLog {
-		if v {
-			if _, exists := items[k]; exists {
-				noLog[k] = true
+	noLog := map[string]bool{}
+	if hasExisting {
+		prev, err := decodeDictBytes(existing)
+		if err != nil {
+			return err
+		}
+		for k, v := range prev.noLog {
+			if v {
+				if _, exists := items[k]; exists {
+					noLog[k] = true
+				}
 			}
 		}
 	}
-	return a.saveDictState(path, dictData{items: items, noLog: noLog})
+	return a.saveDictStateWithExisting(path, dictData{items: items, noLog: noLog}, existing, hasExisting)
 }
 
 func (a *app) saveDictState(path string, state dictData) error {
+	return a.saveDictStateWithExisting(path, state, nil, false)
+}
+
+func (a *app) saveDictStateWithExisting(path string, state dictData, existing []byte, hasExisting bool) error {
 	dir := filepath.Dir(path)
-	isPrivate := a.isPrivateDictPathForApp(path)
+	isPrivate := isPrivateDictPath(path)
 	dirMode := os.FileMode(0o755)
 	mode := os.FileMode(0o644)
 	if isPrivate {
@@ -237,26 +222,17 @@ func (a *app) saveDictState(path string, state dictData) error {
 		return err
 	}
 	if isPrivate {
-		if dirInfo, err := os.Lstat(dir); err == nil && dirInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("từ chối ghi vào thư mục .scli là symlink: %s", dir)
-		}
 		_ = os.Chmod(dir, 0o700)
-		if fileInfo, err := os.Lstat(path); err == nil && fileInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("từ chối ghi đè file private là symlink: %s", path)
-		}
 	}
-	var existing []byte
 	if info, err := os.Stat(path); err == nil {
 		if !isPrivate {
 			mode = info.Mode().Perm()
 		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
+		if !hasExisting {
+			if data, readErr := os.ReadFile(path); readErr == nil {
+				existing = data
+			}
 		}
-		existing = data
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 
 	// Keep _no_log only for shortcuts present in items.
@@ -273,9 +249,6 @@ func (a *app) saveDictState(path string, state dictData) error {
 	encoded, err := encodeDictPreservingComments(existing, cleanState)
 	if err != nil {
 		return err
-	}
-	if isPrivate {
-		return atomicWriteFileNoFollow(path, encoded, mode)
 	}
 	return atomicWriteFile(path, encoded, mode)
 }
@@ -357,11 +330,20 @@ func parseTOMLLineKey(trimmed string) (key string, rest string, ok bool) {
 			return "", "", false
 		}
 		if quote == '"' {
-			unquoted, err := strconv.Unquote(trimmed[:end+1])
-			if err != nil {
-				return "", "", false
+			var ub strings.Builder
+			ub.Grow(end - 1)
+			for i := 1; i < end; i++ {
+				if trimmed[i] == '\\' && i+1 < end {
+					next := trimmed[i+1]
+					if next == '"' || next == '\\' {
+						ub.WriteByte(next)
+						i++
+						continue
+					}
+				}
+				ub.WriteByte(trimmed[i])
 			}
-			rawKey = unquoted
+			rawKey = ub.String()
 		} else {
 			rawKey = trimmed[1:end]
 		}
@@ -427,15 +409,6 @@ func stripNoLogTableLines(lines []string) []string {
 			codePart = strings.TrimSpace(codePart)
 			if strings.HasPrefix(codePart, "[") && strings.HasSuffix(codePart, "]") {
 				header := strings.TrimSpace(codePart[1 : len(codePart)-1])
-				if len(header) >= 2 && ((header[0] == '"' && header[len(header)-1] == '"') || (header[0] == '\'' && header[len(header)-1] == '\'')) {
-					if header[0] == '"' {
-						if u, err := strconv.Unquote(header); err == nil {
-							header = u
-						}
-					} else {
-						header = header[1 : len(header)-1]
-					}
-				}
 				if header == "_no_log" {
 					inNoLog = true
 					continue
@@ -495,6 +468,23 @@ func decodeRoundTripVerify(raw string, expected dictData) bool {
 	return reflect.DeepEqual(gotItems, expected.items)
 }
 
+func hasMultilineTripleQuoteCode(normalized string) bool {
+	if !strings.Contains(normalized, `"""`) && !strings.Contains(normalized, `'''`) {
+		return false
+	}
+	for _, line := range strings.Split(normalized, "\n") {
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		codePart, _ := splitInlineComment(trim)
+		if strings.Contains(codePart, `"""`) || strings.Contains(codePart, `'''`) {
+			return true
+		}
+	}
+	return false
+}
+
 func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, error) {
 	items := state.items
 	if len(existing) == 0 {
@@ -510,8 +500,8 @@ func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, erro
 	}
 	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
 
-	// Fall back to full encode for multi-line strings (outside comments / single-line strings) or TOML tables (other than [_no_log]).
-	if containsMultilineTOMLQuotes(normalized) {
+	// Fall back to full encode for multi-line strings or TOML tables (other than [_no_log]).
+	if hasMultilineTripleQuoteCode(normalized) {
 		return encodeDictFull(state)
 	}
 
@@ -575,17 +565,15 @@ func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, erro
 	}
 
 	var added []string
-	if len(seen) < len(items) {
-		for _, key := range sortedKeys(items) {
-			if seen[key] {
-				continue
-			}
-			encodedLine, okEnc := encodeSingleEntry(key, items[key])
-			if !okEnc {
-				return encodeDictFull(state)
-			}
-			added = append(added, encodedLine)
+	for _, key := range sortedKeys(items) {
+		if seen[key] {
+			continue
 		}
+		encodedLine, okEnc := encodeSingleEntry(key, items[key])
+		if !okEnc {
+			return encodeDictFull(state)
+		}
+		added = append(added, encodedLine)
 	}
 
 	if len(added) > 0 {
@@ -615,11 +603,8 @@ func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, erro
 		}
 	}
 
-	result := ""
-	if len(out) > 0 {
-		result = strings.Join(out, eol) + eol
-	}
-	if hasBOM && result != "" {
+	result := strings.Join(out, eol) + eol
+	if hasBOM {
 		result = "\uFEFF" + result
 	}
 
@@ -630,67 +615,8 @@ func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, erro
 	return []byte(result), nil
 }
 
-func containsMultilineTOMLQuotes(s string) bool {
-	if !strings.Contains(s, `"""`) && !strings.Contains(s, `'''`) {
-		return false
-	}
-	for _, line := range strings.Split(s, "\n") {
-		code, _ := splitInlineComment(line)
-		inDouble, inSingle, esc := false, false, false
-		for i := 0; i < len(code); i++ {
-			c := code[i]
-			if inDouble {
-				if esc {
-					esc = false
-					continue
-				}
-				if c == '\\' {
-					esc = true
-					continue
-				}
-				if c == '"' {
-					inDouble = false
-				}
-				continue
-			}
-			if inSingle {
-				if c == '\'' {
-					inSingle = false
-				}
-				continue
-			}
-			if strings.HasPrefix(code[i:], `"""`) || strings.HasPrefix(code[i:], `'''`) {
-				return true
-			}
-			if c == '"' {
-				inDouble = true
-			} else if c == '\'' {
-				inSingle = true
-			}
-		}
-	}
-	return false
-}
-
 func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
-	return atomicWriteFileImpl(path, data, mode, true)
-}
-
-func atomicWriteFileNoFollow(path string, data []byte, mode os.FileMode) error {
-	return atomicWriteFileImpl(path, data, mode, false)
-}
-
-func atomicWriteFileImpl(path string, data []byte, mode os.FileMode, followSymlink bool) error {
-	target := path
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if !followSymlink {
-			return fmt.Errorf("từ chối ghi đè symlink: %s", path)
-		}
-		if resolved, rErr := filepath.EvalSymlinks(path); rErr == nil {
-			target = resolved
-		}
-	}
-	dir := filepath.Dir(target)
+	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".scli-tmp-*")
 	if err != nil {
 		return err
@@ -717,44 +643,16 @@ func atomicWriteFileImpl(path string, data []byte, mode os.FileMode, followSymli
 	if err := os.Chmod(tmpPath, mode); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, target); err != nil {
+	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}
 	cleanup = false
-	if runtime.GOOS != "windows" {
-		if df, err := os.Open(dir); err == nil {
-			_ = df.Sync()
-			_ = df.Close()
-		}
-	}
 	return nil
 }
 
 func findKeyLine(content, key string) int {
-	inNoLog := false
 	for i, line := range strings.Split(content, "\n") {
 		trim := strings.TrimSpace(line)
-		if strings.HasPrefix(trim, "[") {
-			codePart, _ := splitInlineComment(trim)
-			codePart = strings.TrimSpace(codePart)
-			if strings.HasPrefix(codePart, "[") && strings.HasSuffix(codePart, "]") {
-				header := strings.TrimSpace(codePart[1 : len(codePart)-1])
-				if len(header) >= 2 && ((header[0] == '"' && header[len(header)-1] == '"') || (header[0] == '\'' && header[len(header)-1] == '\'')) {
-					if header[0] == '"' {
-						if u, err := strconv.Unquote(header); err == nil {
-							header = u
-						}
-					} else {
-						header = header[1 : len(header)-1]
-					}
-				}
-				inNoLog = (header == "_no_log")
-				continue
-			}
-		}
-		if inNoLog {
-			continue
-		}
 		if k, _, ok := parseTOMLLineKey(trim); ok && k == key {
 			return i + 1
 		}

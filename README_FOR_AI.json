@@ -1,40 +1,26 @@
 {
   "tool": "scli",
-  "v": "0.1.8",
+  "v": "0.1.9",
   "repo": "https://github.com/ngkyann/scli",
   "lang": "vi_cli_output",
   "probe": "scli --no-color doctor --json",
-  "docs": {
-    "readme": "README.md",
-    "commands": "docs/COMMAND_LISTS.md",
-    "config": "docs/CONFIGURATION.md",
-    "dev": "docs/DEVELOPMENT.md",
-    "improvement_report": "docs/IMPROVEMENT_REPORT.md",
-    "qa": "docs/MANUAL_QA_REPORT.md",
-    "agent_benchmark": "docs/AGENT_BENCHMARK.md"
-  },
-  "qa_status": {
-    "date": "2026-12-29",
-    "e2e": "203/203 PASS (0 WARN, 0 FAIL)",
-    "go_test": "PASS (gofmt, go vet, go test -count=1 ./...)",
-    "cross_build": "6/6 targets (linux|darwin|windows x amd64|arm64; LC_UUID=true macOS)"
-  },
   "ai_rules": [
-    "always pass --no-color (or NO_COLOR=1) & --json on list|which|log|doctor (except list -e and log -c|-e)",
+    "always pass --no-color (or NO_COLOR=1) & --json on list|which|log|doctor",
     "non_interactive: pass -y on set|uninstall; avoid list -e and interactive edit without --no-log|--log; pass every required {p} via p=v or --skip (only if defaults exist)",
     "dry_run: scli <key> -s prints raw template; scli <key> -t [--skip] [p=v] prints shell-quoted cmd without running/logging (secrets masked ***)",
     "global flags (-g|--public|--global,-p|--private,--no-color) MUST precede <cmd|key>",
     "scli install is Windows-only (exits 2 on macOS/Linux)",
-    "private.toml is project-scoped NOT encrypted (Unix perms .scli=0700, private.toml/log.txt=0600); use ${ENV_VAR} or {*secret} (no default), never plaintext secrets or SECRET(...) in TOML",
-    "branch on exit code and --json, not localized Vietnamese stdout/stderr"
+    "private.toml is project-scoped NOT encrypted (Unix perms .scli=0700, private.toml/log.txt=0600); use ${ENV_VAR} or {*secret}/SECRET(...), never plaintext secrets in TOML",
+    "branch on exit code and --json, not localized Vietnamese stdout/stderr",
+    "reuse_first: whenever running a recurring or multi-step CLI command, check `scli --no-color list --json` first and prefer saving it as a reusable shortcut (`scli -p add` for project-specific or `scli add` for global) using {name} placeholders, {@key} references for shared flags/steps, and {*secret}/${ENV_VAR} for credentials"
   ],
   "install": {
-    "release_base": "https://github.com/ngkyann/scli/releases/download/v0.1.8",
+    "release_base": "https://github.com/ngkyann/scli/releases/download/v0.1.9",
     "win_winget": "winget install --id ngkyann.scli --accept-package-agreements --accept-source-agreements",
     "win_msi": "per-user %LOCALAPPDATA%\\Programs\\scli (no UAC): download {release_base}/scli-windows-<amd64|arm64>.msi -> msiexec /i <msi> /qn /norestart",
     "win_zip": "download {release_base}/scli-windows-<amd64|arm64>.zip -> copy scli.exe (+ public.toml if absent) to %LOCALAPPDATA%\\Programs\\scli -> run scli.exe install",
     "unix_zip": "os=$(uname -s|tr A-Z a-z); arch amd64|arm64; download {release_base}/scli-<os>-<arch>.zip -> put scli (+ public.toml if absent) in ~/.local/bin -> chmod +x -> add ~/.local/bin to PATH",
-    "source": "go build -trimpath -ldflags \"-s -w\" -o scli . (Go 1.24+; embeds Version; CI uses Go 1.26.x)",
+    "source": "go build -trimpath -ldflags \"-s -w\" -o scli . (Go 1.21+; Go 1.24+ macOS; embeds Version)",
     "upgrade": "winget upgrade ngkyann.scli (WinGet/MSI) or scli update [--check] (portable, SemVer 2.0.0+SHA256+rollback)"
   },
   "paths_and_scope": {
@@ -54,7 +40,7 @@
   ],
   "cmds": {
     "version": "version|-V|--version [--help]",
-    "help": "help [cmd] (-h|--help); shortcut help uses <key> --help|-h",
+    "help": "help [cmd|key] (-h|--help)",
     "init": "init (creates .scli/private.toml)",
     "add": "add [--no-log] k=v (fails if key exists)",
     "set": "set [-y|--yes] [--no-log|--log] k=v (create/overwrite)",
@@ -63,13 +49,13 @@
     "remove": "remove <key> (full word only, not rm)",
     "list": "list [-v|-e] [--json] [filter]",
     "which": "which [--json] <key>",
-    "log": "log [-n N|-c|-e [-o FILE|PATH=FILE]|--json] (reads .3->.2->.1->log.txt; -c removes main+backups; -n 0 prints empty)",
+    "log": "log [-n|--lines N|-c|--clear|-e|--export [-o|--output FILE|PATH=FILE]|--json] (reads .3->.2->.1->log.txt; -c deletes main+backups)",
     "doctor": "doctor [--json]",
-    "completion": "completion <bash|zsh|fish|powershell|pwsh> (__complete includes pwsh)",
-    "tutorial": "tutorial [--basic|--advance|--advanced|--all|-a|--auto|--no-pause|-i|--interactive|--exit] (temp dir sandbox, auto-cleanup, scripted interactive prompts routed to stdout in --auto, log -e blocked)",
-    "install": "install (Windows User PATH + seed default public.toml if absent)",
-    "update": "update [--check] (HTTPS+GitHub host allowlist, SemVer 2.0.0, SHA256, Windows retry rollback)",
-    "uninstall": "uninstall [-y] [-a|--all] (-a also deletes nearest ancestor .scli/ from cwd and <exe_dir>/.scli)",
+    "completion": "completion <bash|zsh|fish|powershell|pwsh>",
+    "tutorial": "tutorial [--basic|--advance|--all|-a|--auto|-i|--interactive|--exit] (isolates dict/log in temp dir, auto-cleanup, blocks install/uninstall/update/list -e/log -e; shell cmds still execute on host OS)",
+    "install": "install (Windows User PATH + public.toml merge)",
+    "update": "update [--check]",
+    "uninstall": "uninstall [-y] [-a|--all] (-a removes <exe_dir>/.scli, <cwd>/.scli, and nearest ancestor .scli only)",
     "exec": "<key> [-s|--show] [-t|--test] [--skip] [--no-log] [--help] [p=v ...]"
   },
   "placeholders": {
@@ -78,19 +64,21 @@
       "data": "{name} or {name=def} -> per-shell quoting",
       "raw": "{!name} or {raw:name} -> unescaped shell interpolation",
       "secret": "{*name} or {secret:name} -> shell-quoted + hidden TTY input + masked *** everywhere",
-      "raw_secret": "{!*name}|{*!name}|{raw:secret:name}|{secret:raw:name} -> unquoted + masked ***"
+      "raw_secret": "{!*name}|{*!name}|{raw:secret:name}|{secret:raw:name} -> unquoted + masked ***",
+      "ref": "{@key} or {ref:key} -> inline shortcut expansion (current private->public, or public-only with -g; max depth 16, cycle-safe, inherits _no_log & secret masking)"
     },
     "env_passthru": "${VAR} preserved for shell expansion",
     "wrappers": {
-      "NUM(n)": "input wrapper: numeric, ,->. (no thousands separator like 1,000), rejects NaN|Inf|_|hex floats",
-      "STR(s)": "input wrapper: literal inner text",
-      "SECRET(s)": "input wrapper: literal at runtime (not unwrapped outside placeholders; not at-rest encryption); placeholder input/default renders *** in -t/runtime log, literal SECRET(...) renders SECRET(***) everywhere"
+      "NUM(n)": "numeric, ,->., rejects NaN|Inf|_",
+      "STR(s)": "literal inner text",
+      "SECRET(s)": "literal at runtime, masked *** in -s/-t/--help/which/list/log",
+      "REF(key)": "explicit shortcut ref value (errors if missing/cycle); bare @key resolves if shortcut exists else stays literal"
     },
     "precedence": "CLI p=v overrides prompt/default; unknown p=v rejected before prompts"
   },
   "shells": {
-    "detected": "parent-process lookup on Windows & Linux (/proc); macOS uses SCLI_SHELL->$SHELL->/bin/sh; Windows env fallback MSYSTEM->PROMPT->PSModulePath->ComSpec",
-    "quoting": "POSIX, Fish, PowerShell (incl. Unicode curly quotes & nested $()), CMD (/v:off), Nushell (r#'...'#/r##'...'##; unit+dry-run tested)",
+    "detected": "parent-process lookup across bash|zsh|sh|fish|powershell|pwsh|cmd|nu (fallback sh Unix, cmd Windows)",
+    "quoting": "POSIX, Fish, PowerShell (incl. Unicode curly quotes), CMD, Nushell (r#'...'#)",
     "override": "SCLI_SHELL"
   },
   "env": [
@@ -99,14 +87,12 @@
     "EDITOR",
     "NO_COLOR",
     "SCLI_NO_COLOR",
-    "TERM=dumb (disables ANSI color)",
-    "FORCE_COLOR (Windows TTY enable; 0/false disables)",
     "SCLI_LOG_MAX_BYTES(1048576)",
     "SCLI_LOG_MAX_BACKUPS(3)",
     "GITHUB_TOKEN",
     "SCLI_REPOSITORY_URL",
     "SCLI_REPOSITORY",
-    "SCLI_VERSION (build-time only)"
+    "SCLI_VERSION"
   ],
   "json_schemas": {
     "list": [
@@ -117,6 +103,9 @@
         "command": "str",
         "overrides_public": "bool",
         "no_log?": "bool",
+        "references?": [
+          "str"
+        ],
         "placeholders?": [
           "str"
         ]
@@ -130,6 +119,9 @@
       "overrides_public": "bool",
       "shadowed_command?": "str",
       "no_log?": "bool",
+      "references?": [
+        "str"
+      ],
       "placeholders?": [
         {
           "name": "str",
@@ -160,18 +152,16 @@
   },
   "exit_codes": {
     "0": "ok",
-    "1": "update/install/uninstall partial or pre-delete fail, tutorial --exit cleanup fail, or doctor err",
-    "2": "syntax/flag/lock/TOML/placeholder/bad-repo/unsupported-OS error",
-    "127": "failed to launch child shell",
+    "1": "update/uninstall partial fail or doctor err",
+    "2": "syntax/flag/TOML/placeholder/unsupported-OS error",
     "N": "child shell exit code"
   },
   "gotchas": [
     "use remove/rename (not rm/rn)",
-    "re-running scli init exits 2 and preserves existing .scli/private.toml",
-    "-p errors with scli init hint when .scli/ dir is missing (missing private.toml inside .scli/ reports missing key)",
-    "add rejects -y/--log; set/edit reject --no-log + --log; list rejects -e + -v/--json/filter; log rejects -c/-e + -n/--json or -o without -e",
-    "multiline cmds, C0/C1/bidi controls & backslash auto-escaped in logs; log --json command has no leading pad spaces",
-    "Windows CMD caps command length at 8191 chars (PowerShell tested 8500+)",
-    "Windows cross-shell dry-run (-t): set SCLI_SHELL explicitly"
+    "-p <key> errors if .scli/private.toml missing (run scli init)",
+    "multiline cmds & ANSI control chars auto-escaped in logs",
+    "Windows cross-shell dry-run (-t): set SCLI_SHELL explicitly",
+    "avoid scli update on WinGet/MSI installs (use winget upgrade ngkyann.scli)",
+    "Nushell single-quoted interpolated $'...' placeholders are rejected; use $\"...\" or unquoted {name}"
   ]
 }

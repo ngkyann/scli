@@ -18,7 +18,7 @@ var appRepository = "https://github.com/ngkyann/scli"
 
 func init() {
 	if strings.TrimSpace(appVersion) == "" {
-		appVersion = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(embeddedVersion), "v"), "V")
+		appVersion = strings.TrimPrefix(strings.TrimSpace(embeddedVersion), "v")
 	}
 }
 

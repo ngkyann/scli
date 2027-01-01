@@ -29,11 +29,8 @@ func detectParentShell() (string, []string, bool) {
 		comm := ""
 		if target, err := os.Readlink(filepath.Join(pidDir, "exe")); err == nil && target != "" {
 			comm = strings.TrimSuffix(target, " (deleted)")
-		}
-		if _, matched := matchKnownShellArgs(comm); !matched {
-			if data, err := os.ReadFile(filepath.Join(pidDir, "comm")); err == nil {
-				comm = strings.TrimSpace(string(data))
-			}
+		} else if data, err := os.ReadFile(filepath.Join(pidDir, "comm")); err == nil {
+			comm = strings.TrimSpace(string(data))
 		}
 		if args, matched := matchKnownShellArgs(comm); matched {
 			return comm, args, true
@@ -65,29 +62,13 @@ func gitBashFallback() string {
 }
 
 func buildShellExecCommand(shell string, args []string, command string) (*exec.Cmd, error) {
-	cmdArgs := make([]string, len(args)+1)
-	copy(cmdArgs, args)
-	cmdArgs[len(args)] = command
-	return exec.Command(shell, cmdArgs...), nil
+	return exec.Command(shell, append(args, command)...), nil
 }
 
-func isWindowsPIDAlive(int) (bool, bool) {
-	return false, false
+func isWindowsPIDAlive(int, string) bool {
+	return false
 }
 
 func startWindowsHiddenBatch(batPath string) error {
-	return startWindowsHiddenBatchWithEnv(batPath, nil)
-}
-
-func startWindowsHiddenBatchWithEnv(batPath string, extraEnv map[string]string) error {
-	if err := validateBatchPath(batPath); err != nil {
-		return err
-	}
-	cmd := exec.Command("cmd.exe", "/d", "/v:off", "/c", "start", "", "/b", batPath)
-	env := os.Environ()
-	for k, v := range extraEnv {
-		env = append(env, k+"="+v)
-	}
-	cmd.Env = env
-	return cmd.Start()
+	return exec.Command("cmd.exe", "/d", "/c", "start", "", "/b", batPath).Start()
 }

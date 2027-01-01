@@ -40,13 +40,21 @@ const (
 	ctxUnquoted quoteContext = iota
 	ctxDoubleQuote
 	ctxSingleQuote
-	ctxAnsiCQuote
-	ctxPSHereSingle
+	ctxDoubleQuoteInterp
+	ctxSingleQuoteInterp
 )
+
+const maxRefDepth = 16
+
+type shortcutRef struct {
+	key   string
+	start int
+	end   int
+}
 
 var (
 	placeholderRE = regexp.MustCompile(`\{(!\*|\*!|!|\*|raw:secret:|secret:raw:|raw:|secret:)?([A-Za-z_][A-Za-z0-9_]*)(?:=([^{}]+))?\}`)
-	shellVarRE    = regexp.MustCompile(`\$\{[^{}]+\}`)
+	refRE         = regexp.MustCompile(`\{(?:@|ref:)([A-Za-z0-9][A-Za-z0-9_-]*)\}`)
 )
 
 func scopeLabel(sc scope) string {
@@ -112,7 +120,7 @@ func (a *app) lookupShortcutState(sc scope, key string, printErrors bool, includ
 	}
 
 	// Default scope: check private first, then public.
-	allCandidates := map[string]string{}
+	var privateItems map[string]string
 	if privateFile, ok := a.privatePath(); ok {
 		state, err := a.loadDictState(privateFile)
 		if err != nil {
@@ -120,9 +128,6 @@ func (a *app) lookupShortcutState(sc scope, key string, printErrors bool, includ
 				a.printDictError(privateFile, err)
 			}
 			return "", scopePrivate, privateFile, "", false, 2
-		}
-		for k, v := range state.items {
-			allCandidates[k] = v
 		}
 		if value, exists := state.items[key]; exists {
 			if includeShadowed {
@@ -134,6 +139,7 @@ func (a *app) lookupShortcutState(sc scope, key string, printErrors bool, includ
 			}
 			return value, scopePrivate, privateFile, shadowed, state.noLog[key], 0
 		}
+		privateItems = state.items
 	}
 
 	pubPath := a.publicPath()
@@ -144,17 +150,21 @@ func (a *app) lookupShortcutState(sc scope, key string, printErrors bool, includ
 		}
 		return "", scopePublic, pubPath, "", false, 2
 	}
-	for k, v := range pubState.items {
-		if _, exists := allCandidates[k]; !exists {
-			allCandidates[k] = v
-		}
-	}
 	if value, exists := pubState.items[key]; exists {
 		return value, scopePublic, pubPath, "", pubState.noLog[key], 0
 	}
 
 	if printErrors {
 		fmt.Fprintf(a.err, "Key %q không tồn tại trong private hoặc public.\n", key)
+		allCandidates := make(map[string]string, len(privateItems)+len(pubState.items))
+		for k, v := range privateItems {
+			allCandidates[k] = v
+		}
+		for k, v := range pubState.items {
+			if _, exists := allCandidates[k]; !exists {
+				allCandidates[k] = v
+			}
+		}
 		candidates := append(sortedKeys(allCandidates), builtinCommands()...)
 		if suggestions := suggestSimilar(key, candidates, 3); len(suggestions) > 0 {
 			fmt.Fprintln(a.err, formatSuggestions(suggestions))
@@ -223,7 +233,7 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 
 	if sc == scopePrivate {
 		if _, _, code := a.pathFor(sc, true); code != 0 {
-			logError(scopePublic, fmt.Sprintf("private dictionary not initialized for %s", key))
+			// Do not write private-scope errors into the public log.
 			return 2
 		}
 	}
@@ -251,12 +261,25 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 		fmt.Fprintln(a.out, maskCommandSecrets(command))
 		return 0
 	}
+	cache := &refCache{}
+	resolvedCommand, refNoLog, refErr := a.resolveReferencesWithCache(command, sc, []string{key}, 0, cache)
+	if refErr != nil {
+		fmt.Fprintf(a.err, "Lỗi tham chiếu khi chạy %s:\n  %s\n  %v\n", key, maskCommandSecrets(command), refErr)
+		logError(selected, refErr.Error())
+		return 2
+	}
+	if refNoLog {
+		shouldLog = false
+	}
 	shell, shellArgs := detectShell()
-	expanded, logCommand, err := a.expandDetailed(command, assignments, skipFlag, shell)
+	expanded, logCommand, inputNoLog, err := a.expandDetailedWithScope(resolvedCommand, assignments, skipFlag, shell, sc, []string{key}, cache)
 	if err != nil {
-		fmt.Fprintf(a.err, "Lỗi biến khi chạy %s:\n  %s\n  %v\n", key, maskCommandSecrets(command), err)
+		fmt.Fprintf(a.err, "Lỗi biến khi chạy %s:\n  %s\n  %v\n", key, maskCommandSecrets(resolvedCommand), err)
 		logError(selected, err.Error())
 		return 2
+	}
+	if inputNoLog {
+		shouldLog = false
 	}
 	if testFlag {
 		if expanded != logCommand {
@@ -273,8 +296,7 @@ func (a *app) runShortcut(sc scope, key string, args []string) int {
 	if shouldLog {
 		a.logRecord(selected, status, key, exitCode, logCommand)
 	}
-	var exitErr *exec.ExitError
-	if runErr != nil && !errors.As(runErr, &exitErr) {
+	if runErr != nil && exitCode == 127 {
 		fmt.Fprintf(a.err, "Không khởi chạy được shell: %v\n", runErr)
 	}
 	return exitCode
@@ -293,6 +315,9 @@ func (a *app) printShortcutHelp(sc scope, key string) {
 	fmt.Fprintf(a.out, "\nCách chạy:\n  scli %s [flag] [ten=gia_tri ...]\n", key)
 	if ps := placeholderSummaries(command); len(ps) > 0 {
 		fmt.Fprintf(a.out, "\nPlaceholder:\n  %s\n", strings.Join(ps, ", "))
+	}
+	if refs := referenceNames(command); len(refs) > 0 {
+		fmt.Fprintf(a.out, "\nTham chiếu:\n  %s\n", strings.Join(refs, ", "))
 	}
 	fmt.Fprintln(a.out, "\nFlag:\n  -s, --show   Chỉ hiển thị lệnh gốc\n  -t, --test   Thay placeholder (theo shell) và in lệnh, không chạy (kết hợp được với --skip)\n  --skip       Dùng giá trị mặc định cho placeholder\n  --no-log     Không ghi vào lịch sử chạy")
 }
@@ -317,12 +342,247 @@ func normalizeShortcutFlag(s string) string {
 	}
 }
 
-func isPrecededByOddDollar(s string, pos int) bool {
-	count := 0
-	for i := pos - 1; i >= 0 && s[i] == '$'; i-- {
-		count++
+func parseReferences(command string) []shortcutRef {
+	if !strings.ContainsRune(command, '{') || (!strings.ContainsRune(command, '@') && !strings.Contains(command, "ref:")) {
+		return nil
 	}
-	return count%2 == 1
+	matches := refRE.FindAllStringSubmatchIndex(command, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	refs := make([]shortcutRef, 0, len(matches))
+	for _, m := range matches {
+		if m[0] > 0 && command[m[0]-1] == '$' {
+			continue
+		}
+		refs = append(refs, shortcutRef{
+			key:   command[m[2]:m[3]],
+			start: m[0],
+			end:   m[1],
+		})
+	}
+	return refs
+}
+
+func referenceNames(command string) []string {
+	refs := parseReferences(command)
+	if len(refs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(refs))
+	out := make([]string, 0, len(refs))
+	for _, r := range refs {
+		if !seen[r.key] {
+			seen[r.key] = true
+			out = append(out, r.key)
+		}
+	}
+	return out
+}
+
+func containsString(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+type refCache struct {
+	loadedPriv bool
+	hasPriv    bool
+	privPath   string
+	privState  dictData
+	privErr    error
+
+	loadedPub bool
+	pubPath   string
+	pubState  dictData
+	pubErr    error
+}
+
+// lookupRefTarget resolves a reference key strictly within the active scope:
+// - scopePublic (-g): public.toml only.
+// - scopeDefault / scopePrivate (-p): current project's private.toml first, then public.toml.
+// Keys are validated against keyRE so other folders' private dictionaries can never be addressed.
+func (a *app) lookupRefTarget(sc scope, key string) (command string, noLog bool, found bool, err error) {
+	return a.lookupRefTargetCached(sc, key, nil)
+}
+
+func (a *app) lookupRefTargetCached(sc scope, key string, cache *refCache) (command string, noLog bool, found bool, err error) {
+	if !keyRE.MatchString(key) {
+		return "", false, false, fmt.Errorf("tên key tham chiếu %q không hợp lệ (chỉ dùng chữ, số, '-' và '_')", key)
+	}
+	// Guard uninitialized test/fuzz app instances so they never read the real working directory.
+	if strings.TrimSpace(a.exe) == "" && strings.TrimSpace(a.cwd) == "" {
+		return "", false, false, nil
+	}
+	if sc != scopePublic {
+		var (
+			privPath  string
+			hasPriv   bool
+			privState dictData
+			loadErr   error
+		)
+		if cache != nil {
+			if !cache.loadedPriv {
+				cache.loadedPriv = true
+				cache.privPath, cache.hasPriv = a.privatePath()
+				if cache.hasPriv {
+					cache.privState, cache.privErr = a.loadDictState(cache.privPath)
+				}
+			}
+			privPath, hasPriv, privState, loadErr = cache.privPath, cache.hasPriv, cache.privState, cache.privErr
+		} else if privPath, hasPriv = a.privatePath(); hasPriv {
+			privState, loadErr = a.loadDictState(privPath)
+		}
+		if hasPriv {
+			if loadErr != nil {
+				return "", false, false, fmt.Errorf("lỗi đọc private dict %s: %w", privPath, loadErr)
+			}
+			if val, exists := privState.items[key]; exists {
+				return val, privState.noLog[key], true, nil
+			}
+		}
+	}
+	var (
+		pubPath  string
+		pubState dictData
+		loadErr  error
+	)
+	if cache != nil {
+		if !cache.loadedPub {
+			cache.loadedPub = true
+			cache.pubPath = a.publicPath()
+			cache.pubState, cache.pubErr = a.loadDictState(cache.pubPath)
+		}
+		pubPath, pubState, loadErr = cache.pubPath, cache.pubState, cache.pubErr
+	} else {
+		pubPath = a.publicPath()
+		pubState, loadErr = a.loadDictState(pubPath)
+	}
+	if loadErr != nil {
+		return "", false, false, fmt.Errorf("lỗi đọc public dict %s: %w", pubPath, loadErr)
+	}
+	if val, exists := pubState.items[key]; exists {
+		return val, pubState.noLog[key], true, nil
+	}
+	return "", false, false, nil
+}
+
+func (a *app) resolveReferences(command string, sc scope, chain []string, depth int) (string, bool, error) {
+	return a.resolveReferencesWithCache(command, sc, chain, depth, &refCache{})
+}
+
+func (a *app) resolveReferencesWithCache(command string, sc scope, chain []string, depth int, cache *refCache) (string, bool, error) {
+	refs := parseReferences(command)
+	if len(refs) == 0 {
+		return command, false, nil
+	}
+	if depth >= maxRefDepth {
+		return "", false, fmt.Errorf("vượt quá độ sâu tham chiếu tối đa (%d): %s", maxRefDepth, strings.Join(chain, " -> "))
+	}
+	anyNoLog := false
+	var b strings.Builder
+	b.Grow(len(command))
+	last := 0
+	for _, r := range refs {
+		b.WriteString(command[last:r.start])
+		if containsString(chain, r.key) {
+			return "", false, fmt.Errorf("phát hiện tham chiếu vòng: %s -> %s", strings.Join(chain, " -> "), r.key)
+		}
+		targetCmd, targetNoLog, found, err := a.lookupRefTargetCached(sc, r.key, cache)
+		if err != nil {
+			return "", false, err
+		}
+		if !found {
+			scopeDesc := "private hiện tại hoặc public"
+			if sc == scopePublic {
+				scopeDesc = "public"
+			}
+			return "", false, fmt.Errorf("không tìm thấy shortcut tham chiếu {@%s} trong %s", r.key, scopeDesc)
+		}
+		if targetNoLog {
+			anyNoLog = true
+		}
+		nextChain := append(append([]string(nil), chain...), r.key)
+		expandedRef, childNoLog, err := a.resolveReferencesWithCache(targetCmd, sc, nextChain, depth+1, cache)
+		if err != nil {
+			return "", false, err
+		}
+		if childNoLog {
+			anyNoLog = true
+		}
+		b.WriteString(expandedRef)
+		last = r.end
+	}
+	b.WriteString(command[last:])
+	return b.String(), anyNoLog, nil
+}
+
+func (a *app) lookupAndExpandRef(key string, sc scope, skip bool, shellName string, chain []string, cache *refCache, strict bool) (value string, isSecret bool, refNoLog bool, matched bool, err error) {
+	if !keyRE.MatchString(key) {
+		if strict {
+			return "", false, false, true, fmt.Errorf("REF(%s): tên key tham chiếu không hợp lệ", key)
+		}
+		return "", false, false, false, nil
+	}
+	if containsString(chain, key) {
+		return "", false, false, true, fmt.Errorf("phát hiện tham chiếu vòng: %s -> %s", strings.Join(chain, " -> "), key)
+	}
+	targetCmd, targetNoLog, found, err := a.lookupRefTargetCached(sc, key, cache)
+	if err != nil {
+		return "", false, false, true, err
+	}
+	if !found {
+		if strict {
+			scopeDesc := "private hiện tại hoặc public"
+			if sc == scopePublic {
+				scopeDesc = "public"
+			}
+			return "", false, false, true, fmt.Errorf("REF(%s): không tìm thấy shortcut trong %s", key, scopeDesc)
+		}
+		return "", false, false, false, nil
+	}
+	nextChain := append(append([]string(nil), chain...), key)
+	resolved, childNoLog, err := a.resolveReferencesWithCache(targetCmd, sc, nextChain, len(nextChain)-1, cache)
+	if err != nil {
+		return "", false, false, true, err
+	}
+	val, sec, innerNoLog, err := a.finalizeReferencedValue(resolved, sc, skip, shellName, nextChain, cache)
+	if err != nil {
+		return "", false, false, true, err
+	}
+	return val, sec, targetNoLog || childNoLog || innerNoLog, true, nil
+}
+
+func (a *app) resolveInputValue(raw string, sc scope, skip bool, shellName string, chain []string, cache *refCache) (value string, isSecret bool, refNoLog bool, err error) {
+	s := strings.TrimSpace(raw)
+	if inner, ok := unwrapFuncCall(s, "REF"); ok {
+		val, sec, noLog, _, err := a.lookupAndExpandRef(strings.TrimSpace(inner), sc, skip, shellName, chain, cache, true)
+		return val, sec, noLog, err
+	}
+	if strings.HasPrefix(s, "@") && keyRE.MatchString(s[1:]) {
+		val, sec, noLog, matched, err := a.lookupAndExpandRef(s[1:], sc, skip, shellName, chain, cache, false)
+		if matched || err != nil {
+			return val, sec, noLog, err
+		}
+	}
+	val, sec, err := normalizeInputDetailed(raw)
+	return val, sec, false, err
+}
+
+func (a *app) finalizeReferencedValue(resolved string, sc scope, skip bool, shellName string, chain []string, cache *refCache) (string, bool, bool, error) {
+	if ps, _ := parsePlaceholders(resolved); len(ps) > 0 {
+		exp, logExp, noLog, err := a.expandDetailedWithScope(resolved, nil, skip, shellName, sc, chain, cache)
+		if err != nil {
+			return "", false, false, err
+		}
+		return exp, exp != logExp, noLog, nil
+	}
+	val, sec, err := normalizeInputDetailed(resolved)
+	return val, sec, false, err
 }
 
 func parsePlaceholders(command string) ([]placeholder, error) {
@@ -332,8 +592,8 @@ func parsePlaceholders(command string) ([]placeholder, error) {
 	matches := placeholderRE.FindAllStringSubmatchIndex(command, -1)
 	var result []placeholder
 	for _, m := range matches {
-		// ${NAME} belongs to the shell, not to SCLI's placeholder syntax (whereas $${name} is literal '$' + placeholder).
-		if isPrecededByOddDollar(command, m[0]) {
+		// ${NAME} belongs to the shell, not to SCLI's placeholder syntax.
+		if m[0] > 0 && command[m[0]-1] == '$' {
 			continue
 		}
 		prefix := ""
@@ -394,14 +654,6 @@ func maskSecretLiterals(s string) string {
 			break
 		}
 		start := i + idx
-		if start > 0 {
-			prev := s[start-1]
-			if (prev >= 'A' && prev <= 'Z') || (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || prev == '_' {
-				b.WriteString(s[i : start+len(prefix)])
-				i = start + len(prefix)
-				continue
-			}
-		}
 		b.WriteString(s[i:start])
 		bodyStart := start + len(prefix)
 		depth := 1
@@ -421,31 +673,10 @@ func maskSecretLiterals(s string) string {
 			b.WriteString("SECRET(***)")
 			break
 		}
-		// If a trailing unmatched ')' follows (e.g. SECRET(a)b)), mask to end so secret suffix isn't leaked.
-		rest := s[end+1:]
-		if hasTrailingUnmatchedCloseParen(rest) {
-			b.WriteString("SECRET(***)")
-			break
-		}
 		b.WriteString("SECRET(***)")
 		i = end + 1
 	}
 	return b.String()
-}
-
-func hasTrailingUnmatchedCloseParen(s string) bool {
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '(' {
-			depth++
-		} else if s[i] == ')' {
-			if depth == 0 {
-				return true
-			}
-			depth--
-		}
-	}
-	return false
 }
 
 func maskCommandSecrets(command string) string {
@@ -467,12 +698,12 @@ func maskCommandSecrets(command string) string {
 	last := 0
 	for _, p := range ps {
 		b.WriteString(maskSecretLiterals(command[last:p.start]))
-		if p.hasDef {
+		if (p.secret || secretNames[p.name]) && p.hasDef {
 			masked := p
 			masked.secret = p.secret || secretNames[p.name]
 			b.WriteString(formatPlaceholderDisplay(masked))
 		} else {
-			b.WriteString(command[p.start:p.end])
+			b.WriteString(maskSecretLiterals(command[p.start:p.end]))
 		}
 		last = p.end
 	}
@@ -480,28 +711,60 @@ func maskCommandSecrets(command string) string {
 	return b.String()
 }
 
-func placeholderSummaries(command string) []string {
-	ps, _ := parsePlaceholders(command)
+func mergePlaceholderSpecs(ps []placeholder) []placeholder {
 	seen := map[string]int{}
-	var items []placeholder
+	items := make([]placeholder, 0, len(ps))
 	for _, p := range ps {
 		if idx, exists := seen[p.name]; exists {
 			items[idx].raw = items[idx].raw || p.raw
 			items[idx].secret = items[idx].secret || p.secret
 			if !items[idx].hasDef && p.hasDef {
-				items[idx].def = p.def
 				items[idx].hasDef = true
+				items[idx].def = p.def
 			}
 			continue
 		}
 		seen[p.name] = len(items)
 		items = append(items, p)
 	}
+	return items
+}
+
+func placeholderSummaries(command string) []string {
+	ps, _ := parsePlaceholders(command)
+	items := mergePlaceholderSpecs(ps)
 	out := make([]string, len(items))
 	for i, p := range items {
 		out[i] = formatPlaceholderDisplay(p)
 	}
 	return out
+}
+
+func maskBalancedShellVars(command string, masked []byte) {
+	for i := 0; i < len(command)-1; i++ {
+		if command[i] != '$' || command[i+1] != '{' {
+			continue
+		}
+		depth := 1
+		end := -1
+		for j := i + 2; j < len(command); j++ {
+			if command[j] == '{' {
+				depth++
+			} else if command[j] == '}' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end > i+2 {
+			for k := i; k <= end; k++ {
+				masked[k] = ' '
+			}
+			i = end
+		}
+	}
 }
 
 func validatePlaceholders(command string) error {
@@ -515,19 +778,17 @@ func validatePlaceholders(command string) error {
 			masked[i] = ' '
 		}
 	}
-	// Leave shell environment expansions such as ${HOME} untouched (keep even $$ runs as literal).
-	if strings.Contains(command, "${") {
-		for _, span := range shellVarRE.FindAllStringIndex(command, -1) {
-			if !isPrecededByOddDollar(command, span[0]+1) {
-				continue
-			}
-			for i := span[0]; i < span[1]; i++ {
-				masked[i] = ' '
-			}
+	for _, r := range parseReferences(command) {
+		for i := r.start; i < r.end; i++ {
+			masked[i] = ' '
 		}
 	}
+	// Leave shell environment expansions such as ${HOME} or ${FOO:-${BAR}} untouched.
+	if strings.Contains(command, "${") {
+		maskBalancedShellVars(command, masked)
+	}
 	if strings.ContainsAny(string(masked), "{}") {
-		return errors.New("placeholder phải có dạng {ten}, {!ten}/{raw:ten}, {*ten}/{secret:ten}, {!*ten}/{*!ten}/{raw:secret:ten}/{secret:raw:ten} hoặc {ten=value}; tên chỉ gồm chữ, số và dấu gạch dưới")
+		return errors.New("placeholder phải có dạng {ten}, {!ten}, {*ten}, {@key}/{ref:key} hoặc {ten=value}")
 	}
 	return nil
 }
@@ -543,76 +804,81 @@ func (a *app) expandForShell(command string, provided map[string]string, skip bo
 }
 
 func (a *app) expandDetailed(command string, provided map[string]string, skip bool, shellName string) (string, string, error) {
+	execCmd, logCmd, _, err := a.expandDetailedWithScope(command, provided, skip, shellName, scopeDefault, nil, &refCache{})
+	return execCmd, logCmd, err
+}
+
+func (a *app) resolvePlaceholderValue(p placeholder, raw string, sc scope, skip bool, shellName string, chain []string, cache *refCache) (string, bool, bool, error) {
+	value, isSecret, refNoLog, err := a.resolveInputValue(raw, sc, skip, shellName, chain, cache)
+	if err != nil {
+		if p.secret {
+			return "", false, false, fmt.Errorf("placeholder {%s}: giá trị nhạy cảm không hợp lệ", p.name)
+		}
+		return "", false, false, fmt.Errorf("placeholder {%s}: %w", p.name, err)
+	}
+	return value, isSecret, refNoLog, nil
+}
+
+func (a *app) expandDetailedWithScope(command string, provided map[string]string, skip bool, shellName string, sc scope, chain []string, cache *refCache) (string, string, bool, error) {
+	if cache == nil {
+		cache = &refCache{}
+	}
 	ps, _ := parsePlaceholders(command)
 
 	// Validate unknown provided placeholder names BEFORE prompting interactively.
+	merged := mergePlaceholderSpecs(ps)
 	known := map[string]bool{}
 	secretNames := map[string]bool{}
-	defaultByName := map[string]string{}
-	hasDefaultByName := map[string]bool{}
-	for _, p := range ps {
+	for _, p := range merged {
 		known[p.name] = true
 		if p.secret {
 			secretNames[p.name] = true
 		}
-		if p.hasDef && !hasDefaultByName[p.name] {
-			defaultByName[p.name] = p.def
-			hasDefaultByName[p.name] = true
-		}
 	}
 	for _, name := range sortedKeys(provided) {
 		if !known[name] {
-			return "", "", fmt.Errorf("placeholder {%s} không tồn tại trong shortcut", name)
+			return "", "", false, fmt.Errorf("placeholder {%s} không tồn tại trong shortcut", name)
 		}
 	}
 
+	anyRefNoLog := false
 	values := map[string]string{}
-	for _, p := range ps {
-		if _, done := values[p.name]; done {
-			continue
+	assignResolved := func(p placeholder, raw string) error {
+		value, isSecret, refNoLog, err := a.resolvePlaceholderValue(p, raw, sc, skip, shellName, chain, cache)
+		if err != nil {
+			return err
 		}
-		isSec := p.secret || secretNames[p.name]
-		hasDef := p.hasDef || hasDefaultByName[p.name]
-		defVal := p.def
-		if !p.hasDef && hasDef {
-			defVal = defaultByName[p.name]
+		if refNoLog {
+			anyRefNoLog = true
 		}
+		if isSecret {
+			secretNames[p.name] = true
+		}
+		values[p.name] = value
+		return nil
+	}
+
+	for _, p := range merged {
 		if raw, ok := provided[p.name]; ok {
-			value, isSecret, err := normalizeInputDetailed(raw)
-			if err != nil {
-				if isSec || isSecret {
-					return "", "", fmt.Errorf("placeholder {%s}: giá trị nhạy cảm không hợp lệ", p.name)
-				}
-				return "", "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
+			if err := assignResolved(p, raw); err != nil {
+				return "", "", false, err
 			}
-			if isSecret {
-				secretNames[p.name] = true
-			}
-			values[p.name] = value
 			continue
 		}
 		if skip {
-			if !hasDef {
-				return "", "", fmt.Errorf("thiếu {%s}; --skip chỉ dùng được khi placeholder có giá trị mặc định", p.name)
+			if !p.hasDef {
+				return "", "", false, fmt.Errorf("thiếu {%s}; --skip chỉ dùng được khi placeholder có giá trị mặc định", p.name)
 			}
-			value, isSecret, err := normalizeInputDetailed(defVal)
-			if err != nil {
-				if isSec || isSecret {
-					return "", "", fmt.Errorf("placeholder {%s}: giá trị nhạy cảm không hợp lệ", p.name)
-				}
-				return "", "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
+			if err := assignResolved(p, p.def); err != nil {
+				return "", "", false, err
 			}
-			if isSecret {
-				secretNames[p.name] = true
-			}
-			values[p.name] = value
 			continue
 		}
 		// Write interactive prompts to stderr so stdout stays clean for piping.
-		promptTag := formatPlaceholderDisplay(placeholder{name: p.name, raw: p.raw, secret: isSec})
-		if hasDef {
-			displayDef := maskSecretLiterals(defVal)
-			if isSec {
+		promptTag := formatPlaceholderDisplay(placeholder{name: p.name, raw: p.raw, secret: p.secret})
+		if p.hasDef {
+			displayDef := maskSecretLiterals(p.def)
+			if p.secret {
 				displayDef = "***"
 			}
 			fmt.Fprintf(a.err, "Enter input %s [default: %s]: ", promptTag, displayDef)
@@ -621,47 +887,27 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 		}
 		var raw string
 		var err error
-		if isSec {
+		if p.secret {
 			raw, err = readSecretLine(a.in, a.stdinFile, a.err)
 		} else {
 			raw, err = a.in.ReadString('\n')
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
-			return "", "", fmt.Errorf("không đọc được {%s}: %w", p.name, err)
+			return "", "", false, fmt.Errorf("không đọc được {%s}: %w", p.name, err)
 		}
-		if isSec {
-			raw = strings.TrimRight(raw, "\r\n")
-		} else {
-			raw = strings.TrimSpace(raw)
-		}
+		raw = strings.TrimSpace(raw)
 		if raw == "" {
-			if hasDef {
-				value, isSecret, err := normalizeInputDetailed(defVal)
-				if err != nil {
-					if isSec || isSecret {
-						return "", "", fmt.Errorf("placeholder {%s}: giá trị nhạy cảm không hợp lệ", p.name)
-					}
-					return "", "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
+			if p.hasDef {
+				if err := assignResolved(p, p.def); err != nil {
+					return "", "", false, err
 				}
-				if isSecret {
-					secretNames[p.name] = true
-				}
-				values[p.name] = value
 				continue
 			}
-			return "", "", fmt.Errorf("{%s} không được để trống (truyền %s=gia_tri nếu chạy không tương tác)", p.name, p.name)
+			return "", "", false, fmt.Errorf("{%s} không được để trống (truyền %s=gia_tri nếu chạy không tương tác)", p.name, p.name)
 		}
-		value, isSecret, err := normalizeInputDetailed(raw)
-		if err != nil {
-			if isSec || isSecret {
-				return "", "", fmt.Errorf("placeholder {%s}: giá trị nhạy cảm không hợp lệ", p.name)
-			}
-			return "", "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
+		if err := assignResolved(p, raw); err != nil {
+			return "", "", false, err
 		}
-		if isSecret {
-			secretNames[p.name] = true
-		}
-		values[p.name] = value
 	}
 
 	fam := detectShellFamily(shellName)
@@ -675,43 +921,18 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 
 		val := values[p.name]
 		if strings.ContainsRune(val, '\x00') {
-			return "", "", fmt.Errorf("placeholder {%s} chứa ký tự NUL không hợp lệ", p.name)
+			return "", "", false, fmt.Errorf("placeholder {%s} chứa ký tự NUL không hợp lệ", p.name)
 		}
 
 		var formatted string
 		if p.raw {
 			formatted = val
 		} else {
-			ctx, nuRawHashes, nuInterp := placeholderQuoteContextFull(command, p.start, fam)
+			ctx, inSubexpr := placeholderQuoteContextState(command, p.start, fam)
 			var err error
-			if fam == shellNu && ctx == ctxSingleQuote {
-				formatted, err = formatNuSingleValue(val, nuRawHashes, nuInterp)
-			} else if fam == shellNu && ctx == ctxDoubleQuote && nuInterp {
-				formatted = escapeNuDoubleInterpContent(val)
-			} else if fam == shellPowerShell && ctx == ctxPSHereSingle {
-				if strings.Contains(val, "\n'@") || strings.Contains(val, "\r'@") || (strings.HasPrefix(val, "'@") && (p.start == 0 || command[p.start-1] == '\n' || command[p.start-1] == '\r')) {
-					err = errors.New("PowerShell single-quoted here-string không thể chứa '@ ở đầu dòng")
-				} else {
-					formatted = val
-				}
-			} else if fam == shellCMD && ctx == ctxDoubleQuote {
-				k := p.end
-				for k < len(command) && command[k] == '\\' {
-					k++
-				}
-				nextNeedsDoubleBS := k >= len(command) || command[k] == '"' || command[k] == '{'
-				if strings.ContainsAny(val, "\r\n") {
-					err = errors.New("CMD không hỗ trợ ký tự xuống dòng trong placeholder dữ liệu (dùng {!ten} nếu chủ đích chạy raw)")
-				} else if strings.ContainsRune(val, '\x00') {
-					err = errors.New("giá trị chứa ký tự NUL không hợp lệ")
-				} else {
-					formatted = quoteCMDState(val, true, nextNeedsDoubleBS)
-				}
-			} else {
-				formatted, err = formatShellValue(val, fam, ctx)
-			}
+			formatted, err = formatShellValueInContext(val, fam, ctx, inSubexpr)
 			if err != nil {
-				return "", "", fmt.Errorf("placeholder {%s}: %w", p.name, err)
+				return "", "", false, fmt.Errorf("placeholder {%s}: %w", p.name, err)
 			}
 		}
 
@@ -726,7 +947,7 @@ func (a *app) expandDetailed(command string, provided map[string]string, skip bo
 	tail := command[last:]
 	execBuf.WriteString(tail)
 	logBuf.WriteString(maskSecretLiterals(tail))
-	return execBuf.String(), logBuf.String(), nil
+	return execBuf.String(), logBuf.String(), anyRefNoLog, nil
 }
 
 func normalizeInput(raw string) (string, error) {
@@ -761,7 +982,7 @@ func normalizeInputDetailed(raw string) (string, bool, error) {
 	if inner, ok := unwrapFuncCall(s, "NUM"); ok {
 		inner = strings.TrimSpace(inner)
 		inner = strings.ReplaceAll(inner, ",", ".")
-		if strings.ContainsAny(inner, "_xXpP") {
+		if strings.ContainsRune(inner, '_') {
 			return "", false, fmt.Errorf("NUM(%s) không phải số hợp lệ", inner)
 		}
 		v, err := strconv.ParseFloat(inner, 64)
@@ -809,55 +1030,17 @@ func isPowerShellDoubleQuote(r rune) bool {
 }
 
 func placeholderQuoteContext(command string, pos int, fam shellFamily) quoteContext {
-	ctx, _ := placeholderQuoteContextDetailed(command, pos, fam)
+	ctx, _ := placeholderQuoteContextState(command, pos, fam)
 	return ctx
 }
 
-func formatNuSingleValue(val string, rawHashes int, nuInterp bool) (string, error) {
-	if strings.ContainsRune(val, '\x00') {
-		return "", errors.New("giá trị chứa ký tự NUL không hợp lệ")
-	}
-	if rawHashes > 0 {
-		closer := "'" + strings.Repeat("#", rawHashes)
-		if strings.Contains(val, closer) {
-			return "", fmt.Errorf("Nushell raw string chứa delimiter đóng %s", closer)
-		}
-		return val, nil
-	}
-	if nuInterp && strings.ContainsRune(val, '(') {
-		return "", errors.New("Nushell $'...' nội suy không cho phép dấu '(' trong placeholder dữ liệu; hãy đặt placeholder ngoài $'...' hoặc dùng $\"...\"")
-	}
-	if strings.ContainsRune(val, '\'') {
-		return "", errors.New("Nushell single-quoted string không hỗ trợ thoát dấu '; dùng placeholder ngoài '...'")
-	}
-	return val, nil
-}
-
-func placeholderQuoteContextDetailed(command string, pos int, fam shellFamily) (quoteContext, int) {
-	ctx, rawHashes, _ := placeholderQuoteContextFull(command, pos, fam)
-	return ctx, rawHashes
-}
-
-func isNuRawStringStart(runes []rune, i int) bool {
-	if i == 0 {
-		return true
-	}
-	switch runes[i-1] {
-	case ' ', '\t', '\r', '\n', '(', '[', '{', ';', '=', ',', ':':
-		return true
-	default:
-		return false
-	}
-}
-
-func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quoteContext, int, bool) {
+func placeholderQuoteContextState(command string, pos int, fam shellFamily) (quoteContext, bool) {
 	if pos > len(command) {
 		pos = len(command)
 	}
 	prefix := command[:pos]
 	ctx := ctxUnquoted
-	nuRawHashes := 0
-	nuInterpOut := false
+	inSubexpr := false
 
 	switch fam {
 	case shellCMD:
@@ -876,82 +1059,29 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 			}
 		}
 	case shellPowerShell:
-		type psFrame struct {
-			ctx          quoteContext
-			inHereDouble bool
-		}
 		runes := []rune(prefix)
-		var stack []psFrame
-		inBlockComment := false
-		inHereSingle := false
-		inHereDouble := false
+		var stack []quoteContext
 		for i := 0; i < len(runes); i++ {
 			r := runes[i]
-			if inBlockComment {
-				if r == '#' && i+1 < len(runes) && runes[i+1] == '>' {
-					inBlockComment = false
-					i++
-				}
-				continue
-			}
-			if inHereSingle {
-				if r == '\'' && i+1 < len(runes) && runes[i+1] == '@' && (i == 0 || runes[i-1] == '\n' || runes[i-1] == '\r') {
-					inHereSingle = false
-					i++
-				}
-				continue
-			}
-			if inHereDouble {
-				if r == '`' {
-					i++
-					continue
-				}
-				if r == '"' && i+1 < len(runes) && runes[i+1] == '@' && (i == 0 || runes[i-1] == '\n' || runes[i-1] == '\r') {
-					inHereDouble = false
-					i++
-				} else if r == '$' && i+1 < len(runes) && runes[i+1] == '(' {
-					stack = append(stack, psFrame{ctx: ctxDoubleQuote, inHereDouble: true})
-					ctx = ctxUnquoted
-					inHereDouble = false
-					i++
-				}
-				continue
-			}
 			switch ctx {
 			case ctxUnquoted:
 				if r == '`' {
 					i++
 					continue
 				}
-				if r == '<' && i+1 < len(runes) && runes[i+1] == '#' {
-					inBlockComment = true
-					i++
-					continue
-				}
-				if r == '#' && (i == 0 || runes[i-1] == ' ' || runes[i-1] == '\t' || runes[i-1] == '\n' || runes[i-1] == '\r' || runes[i-1] == ';' || runes[i-1] == '(') {
-					for i+1 < len(runes) && runes[i+1] != '\n' {
-						i++
-					}
-					continue
-				}
-				if r == '@' && i+1 < len(runes) && (runes[i+1] == '\'' || runes[i+1] == '"') {
-					if runes[i+1] == '\'' {
-						inHereSingle = true
-					} else {
-						inHereDouble = true
-					}
+				if r == '$' && i+1 < len(runes) && runes[i+1] == '(' {
+					stack = append(stack, ctx)
+					ctx = ctxUnquoted
 					i++
 					continue
 				}
 				if r == '(' && len(stack) > 0 {
-					stack = append(stack, psFrame{ctx: ctxUnquoted})
+					stack = append(stack, ctxUnquoted)
 					continue
 				}
 				if r == ')' && len(stack) > 0 {
-					top := stack[len(stack)-1]
+					ctx = stack[len(stack)-1]
 					stack = stack[:len(stack)-1]
-					ctx = top.ctx
-					inHereDouble = top.inHereDouble
 					continue
 				}
 				if isPowerShellSingleQuote(r) {
@@ -973,7 +1103,7 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 					continue
 				}
 				if r == '$' && i+1 < len(runes) && runes[i+1] == '(' {
-					stack = append(stack, psFrame{ctx: ctxDoubleQuote})
+					stack = append(stack, ctx)
 					ctx = ctxUnquoted
 					i++
 					continue
@@ -987,34 +1117,16 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 				}
 			}
 		}
-		if inHereSingle {
-			return ctxPSHereSingle, 0, false
-		}
-		if inHereDouble {
-			return ctxDoubleQuote, 0, false
-		}
-		if inBlockComment {
-			return ctxUnquoted, 0, false
-		}
+		inSubexpr = len(stack) > 0
 	case shellNu:
-		type nuFrame struct {
-			ctx        quoteContext
-			inNuInterp bool
-		}
 		runes := []rune(prefix)
-		var stack []nuFrame
-		inNuInterp := false
+		var stack []quoteContext
 		for i := 0; i < len(runes); i++ {
 			r := runes[i]
 			switch ctx {
 			case ctxUnquoted:
-				if r == '#' && (i == 0 || runes[i-1] == ' ' || runes[i-1] == '\t' || runes[i-1] == '\n' || runes[i-1] == '\r' || runes[i-1] == ';' || runes[i-1] == '(') {
-					for i+1 < len(runes) && runes[i+1] != '\n' {
-						i++
-					}
-					continue
-				}
-				if r == 'r' && i+1 < len(runes) && runes[i+1] == '#' && isNuRawStringStart(runes, i) {
+				// Skip Nushell raw strings r#'...'# / r##'...'## so quotes inside do not flip context.
+				if r == 'r' && i+1 < len(runes) && runes[i+1] == '#' {
 					hashes := 0
 					j := i + 1
 					for j < len(runes) && runes[j] == '#' {
@@ -1042,105 +1154,86 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 						if closed {
 							continue
 						}
-						return ctxSingleQuote, hashes, false
+						return ctxSingleQuote, false
 					}
 				}
 				if r == '(' && len(stack) > 0 {
-					stack = append(stack, nuFrame{ctx: ctxUnquoted})
+					stack = append(stack, ctxUnquoted)
 					continue
 				}
 				if r == ')' && len(stack) > 0 {
-					top := stack[len(stack)-1]
+					ctx = stack[len(stack)-1]
 					stack = stack[:len(stack)-1]
-					ctx = top.ctx
-					inNuInterp = top.inNuInterp
+					continue
+				}
+				if r == '$' && i+1 < len(runes) && runes[i+1] == '"' {
+					ctx = ctxDoubleQuoteInterp
+					i++
+					continue
+				}
+				if r == '$' && i+1 < len(runes) && runes[i+1] == '\'' {
+					ctx = ctxSingleQuoteInterp
+					i++
 					continue
 				}
 				if r == '\'' {
 					ctx = ctxSingleQuote
-					nuRawHashes = 0
-					inNuInterp = (i > 0 && runes[i-1] == '$')
 				} else if r == '"' {
 					ctx = ctxDoubleQuote
-					inNuInterp = (i > 0 && runes[i-1] == '$')
 				}
-			case ctxSingleQuote:
-				if inNuInterp && r == '(' {
-					stack = append(stack, nuFrame{ctx: ctxSingleQuote, inNuInterp: true})
-					ctx = ctxUnquoted
-					inNuInterp = false
-					continue
-				}
-				// Nushell single-quoted strings do NOT support '' escaping.
+			case ctxSingleQuote, ctxSingleQuoteInterp:
 				if r == '\'' {
+					if i+1 < len(runes) && runes[i+1] == '\'' {
+						i++
+						continue
+					}
 					ctx = ctxUnquoted
-					nuRawHashes = 0
-					inNuInterp = false
 				}
 			case ctxDoubleQuote:
 				if r == '\\' {
 					i++
 					continue
 				}
-				if inNuInterp && r == '(' {
-					stack = append(stack, nuFrame{ctx: ctxDoubleQuote, inNuInterp: true})
+				if r == '"' {
 					ctx = ctxUnquoted
-					inNuInterp = false
+				}
+			case ctxDoubleQuoteInterp:
+				if r == '\\' {
+					i++
+					continue
+				}
+				if r == '(' {
+					stack = append(stack, ctxDoubleQuoteInterp)
+					ctx = ctxUnquoted
 					continue
 				}
 				if r == '"' {
 					ctx = ctxUnquoted
-					inNuInterp = false
 				}
 			}
 		}
-		nuInterpOut = inNuInterp
 	default: // shellPOSIX, shellFish
-		type frame struct {
-			ctx    quoteContext
-			closer byte // ')' for $(...), '`' for `...`
-		}
-		var stack []frame
-		inAnsiC := false
+		var stack []quoteContext
 		for i := 0; i < len(prefix); i++ {
 			c := prefix[i]
-			if inAnsiC {
-				if c == '\\' {
-					i++
-					continue
-				}
-				if c == '\'' {
-					inAnsiC = false
-				}
-				continue
-			}
 			switch ctx {
 			case ctxUnquoted:
 				if c == '\\' {
 					i++
 					continue
 				}
-				if c == '#' && (i == 0 || prefix[i-1] == ' ' || prefix[i-1] == '\t' || prefix[i-1] == '\n' || prefix[i-1] == '\r' || prefix[i-1] == ';' || prefix[i-1] == '(') {
-					for i+1 < len(prefix) && prefix[i+1] != '\n' {
-						i++
-					}
-					continue
-				}
-				if fam == shellPOSIX && c == '$' && i+1 < len(prefix) && prefix[i+1] == '\'' && !isPrecededByOddDollar(prefix, i) {
-					inAnsiC = true
+				if fam == shellPOSIX && c == '$' && i+1 < len(prefix) && prefix[i+1] == '(' {
+					stack = append(stack, ctx)
+					ctx = ctxUnquoted
 					i++
 					continue
 				}
-				if len(stack) > 0 && c == '(' {
-					stack = append(stack, frame{ctx: ctxUnquoted, closer: ')'})
+				if fam == shellPOSIX && c == '(' && len(stack) > 0 {
+					stack = append(stack, ctxUnquoted)
 					continue
 				}
-				if len(stack) > 0 && fam == shellPOSIX && c == '`' && stack[len(stack)-1].closer != '`' {
-					stack = append(stack, frame{ctx: ctxUnquoted, closer: '`'})
-					continue
-				}
-				if len(stack) > 0 && c == stack[len(stack)-1].closer {
-					ctx = stack[len(stack)-1].ctx
+				if fam == shellPOSIX && c == ')' && len(stack) > 0 {
+					ctx = stack[len(stack)-1]
 					stack = stack[:len(stack)-1]
 					continue
 				}
@@ -1162,15 +1255,10 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 					i++
 					continue
 				}
-				if c == '$' && i+1 < len(prefix) && prefix[i+1] == '(' {
-					stack = append(stack, frame{ctx: ctxDoubleQuote, closer: ')'})
+				if fam == shellPOSIX && c == '$' && i+1 < len(prefix) && prefix[i+1] == '(' {
+					stack = append(stack, ctx)
 					ctx = ctxUnquoted
 					i++
-					continue
-				}
-				if fam == shellPOSIX && c == '`' {
-					stack = append(stack, frame{ctx: ctxDoubleQuote, closer: '`'})
-					ctx = ctxUnquoted
 					continue
 				}
 				if c == '"' {
@@ -1178,11 +1266,12 @@ func placeholderQuoteContextFull(command string, pos int, fam shellFamily) (quot
 				}
 			}
 		}
-		if inAnsiC {
-			return ctxAnsiCQuote, 0, false
-		}
 	}
-	return ctx, nuRawHashes, nuInterpOut
+	if fam == shellPowerShell {
+		// In PowerShell, inSubexpr is true when ctx sits inside any outer $(...) frame.
+		return ctx, inSubexpr
+	}
+	return ctx, false
 }
 
 func isSafeBareword(val string, fam shellFamily) bool {
@@ -1210,6 +1299,10 @@ func isSafeBareword(val string, fam shellFamily) bool {
 }
 
 func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, error) {
+	return formatShellValueInContext(val, fam, ctx, false)
+}
+
+func formatShellValueInContext(val string, fam shellFamily, ctx quoteContext, inSubexpr bool) (string, error) {
 	if strings.ContainsRune(val, '\x00') {
 		return "", errors.New("giá trị chứa ký tự NUL không hợp lệ")
 	}
@@ -1227,15 +1320,10 @@ func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, er
 		return quoteCMD(val), nil
 	case shellPowerShell:
 		switch ctx {
-		case ctxPSHereSingle:
-			if strings.Contains(val, "\n'@") || strings.Contains(val, "\r'@") {
-				return "", errors.New("PowerShell single-quoted here-string không thể chứa '@ ở đầu dòng")
-			}
-			return val, nil
 		case ctxSingleQuote:
 			return escapePowerShellSingleContent(val), nil
 		case ctxDoubleQuote:
-			return escapePowerShellDoubleContent(val), nil
+			return escapePowerShellDoubleContentInSubexpr(val, inSubexpr), nil
 		default:
 			if isSafeBareword(val, shellPowerShell) {
 				return val, nil
@@ -1257,9 +1345,13 @@ func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, er
 	case shellNu:
 		switch ctx {
 		case ctxSingleQuote:
-			return formatNuSingleValue(val, 0, false)
+			return strings.ReplaceAll(val, "'", "''"), nil
+		case ctxSingleQuoteInterp:
+			return "", errors.New("Nushell không hỗ trợ escape an toàn trong chuỗi $'...'; hãy dùng $\"...\" hoặc bỏ dấu nháy quanh placeholder")
 		case ctxDoubleQuote:
-			return escapeNuDoubleContent(val), nil
+			return escapeNuDoubleContent(val, false), nil
+		case ctxDoubleQuoteInterp:
+			return escapeNuDoubleContent(val, true), nil
 		default:
 			if isSafeBareword(val, shellNu) {
 				return val, nil
@@ -1270,8 +1362,6 @@ func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, er
 		switch ctx {
 		case ctxSingleQuote:
 			return strings.ReplaceAll(val, "'", `'\''`), nil
-		case ctxAnsiCQuote:
-			return escapePOSIXAnsiCContent(val), nil
 		case ctxDoubleQuote:
 			return escapePOSIXDoubleContent(val), nil
 		default:
@@ -1281,26 +1371,6 @@ func formatShellValue(val string, fam shellFamily, ctx quoteContext) (string, er
 			return "'" + strings.ReplaceAll(val, "'", `'\''`) + "'", nil
 		}
 	}
-}
-
-func escapePOSIXAnsiCContent(val string) string {
-	var b strings.Builder
-	b.Grow(len(val))
-	for i := 0; i < len(val); i++ {
-		switch c := val[i]; c {
-		case '\\':
-			b.WriteString(`\\`)
-		case '\'':
-			b.WriteString(`\'`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\n':
-			b.WriteString(`\n`)
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
 }
 
 func escapePOSIXDoubleContent(val string) string {
@@ -1361,10 +1431,17 @@ func escapePowerShellSingleContent(val string) string {
 }
 
 func escapePowerShellDoubleContent(val string) string {
+	return escapePowerShellDoubleContentInSubexpr(val, false)
+}
+
+func escapePowerShellDoubleContentInSubexpr(val string, inSubexpr bool) string {
 	var b strings.Builder
 	b.Grow(len(val))
 	for _, r := range val {
 		switch {
+		case isPowerShellDoubleQuote(r) && inSubexpr:
+			// PowerShell 5.1 mis-tokenizes backtick-escaped quotes inside nested "$(...)".
+			fmt.Fprintf(&b, "$([char]%d)", r)
 		case r == '`', r == '$', isPowerShellDoubleQuote(r):
 			b.WriteByte('`')
 			b.WriteRune(r)
@@ -1385,14 +1462,14 @@ func quoteCMD(s string) string {
 	if s == "" {
 		return `""`
 	}
-	return quoteCMDState(s, false, true)
+	return quoteCMDState(s, false)
 }
 
 func quoteCMDInner(s string) string {
-	return quoteCMDState(s, true, true)
+	return quoteCMDState(s, true)
 }
 
-func quoteCMDState(s string, initiallyQuoted bool, doubleTrailingBS bool) string {
+func quoteCMDState(s string, initiallyQuoted bool) string {
 	var b strings.Builder
 	inQuote := initiallyQuoted
 	bs := 0
@@ -1431,6 +1508,7 @@ func quoteCMDState(s string, initiallyQuoted bool, doubleTrailingBS bool) string
 			closeQuote()
 			b.WriteString(`\^"`)
 		case '%', '!':
+			// Double pending backslashes before closing quote so \" is not parsed as an escaped quote by child CRTs.
 			flushBS(true)
 			closeQuote()
 			b.WriteByte('^')
@@ -1441,11 +1519,20 @@ func quoteCMDState(s string, initiallyQuoted bool, doubleTrailingBS bool) string
 			b.WriteByte(c)
 		}
 	}
-	flushBS(doubleTrailingBS)
 	if initiallyQuoted {
-		openQuote()
+		if inQuote {
+			flushBS(true)
+		} else {
+			flushBS(false)
+			openQuote()
+		}
 	} else {
-		closeQuote()
+		if inQuote {
+			flushBS(true)
+			closeQuote()
+		} else {
+			flushBS(false)
+		}
 	}
 	return b.String()
 }
@@ -1466,7 +1553,11 @@ func (a *app) executeShellWith(shell string, args []string, command string) (int
 	if a.cwd != "" {
 		cmd.Dir = a.cwd
 	}
-	cmd.Stdin = os.Stdin
+	if a.stdinFile != nil {
+		cmd.Stdin = a.stdinFile
+	} else {
+		cmd.Stdin = os.Stdin
+	}
 	if a.out != nil {
 		cmd.Stdout = a.out
 	} else {
@@ -1511,9 +1602,9 @@ func detectShellWithSource() (string, []string, string) {
 		// Fallback when no parent shell process was identified.
 		if os.Getenv("PROMPT") != "" {
 			if cs := os.Getenv("ComSpec"); cs != "" {
-				return cs, []string{"/d", "/s", "/v:off", "/c"}, "tự phát hiện (môi trường)"
+				return cs, []string{"/d", "/s", "/c"}, "tự phát hiện (môi trường)"
 			}
-			return "cmd.exe", []string{"/d", "/s", "/v:off", "/c"}, "tự phát hiện (môi trường)"
+			return "cmd.exe", []string{"/d", "/s", "/c"}, "tự phát hiện (môi trường)"
 		}
 		if os.Getenv("PSModulePath") != "" {
 			if p, _ := exec.LookPath("pwsh"); p != "" {
@@ -1522,9 +1613,9 @@ func detectShellWithSource() (string, []string, string) {
 			return "powershell", []string{"-Command"}, "tự phát hiện (môi trường)"
 		}
 		if cs := os.Getenv("ComSpec"); cs != "" {
-			return cs, []string{"/d", "/s", "/v:off", "/c"}, "mặc định"
+			return cs, []string{"/d", "/s", "/c"}, "mặc định"
 		}
-		return "cmd.exe", []string{"/d", "/s", "/v:off", "/c"}, "mặc định"
+		return "cmd.exe", []string{"/d", "/s", "/c"}, "mặc định"
 	}
 	if sh := strings.TrimSpace(os.Getenv("SHELL")); sh != "" {
 		return sh, []string{"-c"}, "SHELL"
@@ -1545,7 +1636,7 @@ func matchKnownShellArgs(value string) ([]string, bool) {
 	base := strings.ToLower(pathBaseAnySlash(value))
 	switch base {
 	case "cmd", "cmd.exe":
-		return []string{"/d", "/s", "/v:off", "/c"}, true
+		return []string{"/d", "/s", "/c"}, true
 	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
 		return []string{"-Command"}, true
 	case "bash", "bash.exe", "zsh", "zsh.exe", "sh", "sh.exe", "fish", "fish.exe", "dash", "ash", "ksh", "nu", "nu.exe":
@@ -1556,71 +1647,27 @@ func matchKnownShellArgs(value string) ([]string, bool) {
 }
 
 func shellCommand(value string) (string, []string) {
-	parts := splitCommandFields(value)
-	exeVal := value
-	var extra []string
-	if len(parts) > 0 {
-		exeVal = parts[0]
-		extra = parts[1:]
+	if args, ok := matchKnownShellArgs(value); ok {
+		return resolveShell(value), args
 	}
-	var baseArgs []string
-	if args, ok := matchKnownShellArgs(exeVal); ok {
-		baseArgs = args
-	} else if runtime.GOOS == "windows" {
-		baseArgs = []string{"/d", "/s", "/v:off", "/c"}
-	} else {
-		baseArgs = []string{"-c"}
+	if runtime.GOOS == "windows" {
+		return resolveShell(value), []string{"/c"}
 	}
-	if len(extra) > 0 {
-		combined := make([]string, 0, len(extra)+len(baseArgs))
-		combined = append(combined, extra...)
-		combined = append(combined, baseArgs...)
-		baseArgs = combined
-	}
-	return resolveShell(exeVal), baseArgs
+	return resolveShell(value), []string{"-c"}
 }
 
 func toMSYSPath(winPath string) string {
 	s := strings.TrimSpace(winPath)
 	s = strings.ReplaceAll(s, `\`, `/`)
-	trimmed := strings.TrimRight(s, "/")
-	if trimmed == "" {
-		if s != "" {
-			return "/"
-		}
-		return ""
-	}
-	s = trimmed
-	if len(s) >= 2 && s[1] == ':' && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && (len(s) == 2 || s[2] == '/') {
+	s = strings.TrimRight(s, "/")
+	if len(s) >= 2 && s[1] == ':' {
 		drive := strings.ToLower(string(s[0]))
 		return "/" + drive + s[2:]
 	}
 	return s
 }
 
-func escapeNuDoubleContent(val string) string {
-	var b strings.Builder
-	b.Grow(len(val))
-	for i := 0; i < len(val); i++ {
-		switch c := val[i]; c {
-		case '\\':
-			b.WriteString(`\\`)
-		case '"':
-			b.WriteString(`\"`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\t':
-			b.WriteString(`\t`)
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
-func escapeNuDoubleInterpContent(val string) string {
+func escapeNuDoubleContent(val string, interpolated bool) string {
 	var b strings.Builder
 	b.Grow(len(val))
 	for i := 0; i < len(val); i++ {
@@ -1630,7 +1677,11 @@ func escapeNuDoubleInterpContent(val string) string {
 		case '"':
 			b.WriteString(`\"`)
 		case '(':
-			b.WriteString(`\(`)
+			if interpolated {
+				b.WriteString(`\(`)
+			} else {
+				b.WriteByte(c)
+			}
 		case '\r':
 			b.WriteString(`\r`)
 		case '\n':
@@ -1656,30 +1707,20 @@ func quoteNuLiteral(val string) string {
 }
 
 func formatRefreshPathCommand(shell, dir string) string {
-	cleanDir := strings.ReplaceAll(strings.ReplaceAll(dir, "\r", ""), "\n", "")
-	targetDir := cleanDir
-	if runtime.GOOS == "windows" {
-		targetDir = toMSYSPath(cleanDir)
-	}
 	base := strings.ToLower(pathBaseAnySlash(shell))
 	switch base {
 	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
 		return `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')`
 	case "cmd", "cmd.exe":
-		escaped := strings.ReplaceAll(cleanDir, `"`, "")
-		return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, escaped)
+		return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, dir)
 	case "bash", "bash.exe", "zsh", "zsh.exe", "sh", "sh.exe", "dash", "ash", "ksh":
-		return fmt.Sprintf(`export PATH="$PATH:%s"`, escapePOSIXDoubleContent(targetDir))
+		return fmt.Sprintf(`export PATH="$PATH:%s"`, toMSYSPath(dir))
 	case "fish", "fish.exe":
-		return fmt.Sprintf(`set -gx PATH $PATH "%s"`, escapeFishDoubleContent(targetDir))
+		return fmt.Sprintf(`set -gx PATH $PATH "%s"`, toMSYSPath(dir))
 	case "nu", "nu.exe":
-		return fmt.Sprintf(`$env.PATH = ($env.PATH | append %s)`, quoteNuLiteral(cleanDir))
+		return fmt.Sprintf(`$env.PATH = ($env.PATH | append %s)`, quoteNuLiteral(dir))
 	default:
-		if runtime.GOOS == "windows" {
-			escaped := strings.ReplaceAll(cleanDir, `"`, "")
-			return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, escaped)
-		}
-		return fmt.Sprintf(`export PATH="$PATH:%s"`, escapePOSIXDoubleContent(cleanDir))
+		return fmt.Sprintf(`set "PATH=%%PATH%%;%s"`, dir)
 	}
 }
 
@@ -1689,11 +1730,7 @@ func resolveShell(value string) string {
 	}
 	if p, err := exec.LookPath(value); err == nil {
 		if runtime.GOOS == "windows" && (strings.EqualFold(value, "bash") || strings.EqualFold(value, "bash.exe")) {
-			lp := strings.ToLower(p)
-			if strings.Contains(lp, `\windowsapps\bash.exe`) ||
-				strings.Contains(lp, `\system32\bash.exe`) ||
-				strings.Contains(lp, `\sysnative\bash.exe`) ||
-				strings.Contains(lp, `\syswow64\bash.exe`) {
+			if strings.Contains(strings.ToLower(p), `\windowsapps\bash.exe`) {
 				if gb := gitBashFallback(); gb != "" {
 					return gb
 				}

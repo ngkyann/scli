@@ -27,7 +27,7 @@ func (a *app) doctor(args []string) int {
 			asJSON = true
 			continue
 		}
-		fmt.Fprintf(a.err, "Tham số không hợp lệ: %s\nCú pháp: scli doctor [--json]\n", sanitizeTerminalText(arg))
+		fmt.Fprintf(a.err, "Tham số không hợp lệ: %s\nCú pháp: scli doctor [--json]\n", arg)
 		return 2
 	}
 
@@ -42,53 +42,35 @@ func (a *app) doctor(args []string) int {
 
 	// 1. Version & executable.
 	add("Version", "ok", fmt.Sprintf("scli %s (%s/%s)", a.appVersion(), runtime.GOOS, runtime.GOARCH))
-	if strings.TrimSpace(a.exe) == "" {
-		add("Binary", "warn", "không xác định được đường dẫn executable")
-	} else {
-		add("Binary", "info", a.exe)
-	}
+	add("Binary", "info", a.exe)
 
 	// 2. Shell detection (reused for PATH refresh hint).
 	shell, shellArgs, shellSrc := detectShellWithSource()
 
 	// 3. Binary directory in PATH & shadowing check.
-	if strings.TrimSpace(a.exe) != "" {
-		exeDir := filepath.Clean(filepath.Dir(a.exe))
-		shadowNote := ""
-		shadowBroken := false
-		if other, broken, shadowed := findShadowingBinary(a.exe); shadowed {
-			if broken {
-				shadowBroken = true
-				shadowNote = fmt.Sprintf(" — CẢNH BÁO symlink hỏng đang chặn \"scli\": %s", other)
-			} else {
-				shadowNote = fmt.Sprintf(" — lưu ý \"scli\" đang trỏ tới %s", other)
-			}
-		}
-		if dirInPATH(exeDir) {
-			if shadowBroken {
-				add("PATH", "err", exeDir+" có trong PATH"+shadowNote)
-			} else if shadowNote != "" {
-				add("PATH", "warn", exeDir+" có trong PATH"+shadowNote)
-			} else {
-				add("PATH", "ok", exeDir+" đã có trong PATH")
-			}
-		} else if runtime.GOOS == "windows" && isDirInWindowsUserPath(exeDir) {
-			status := "warn"
-			if shadowBroken {
-				status = "err"
-			}
-			add("PATH", status, fmt.Sprintf("%s đã có trong User PATH (Registry) nhưng terminal này chưa nạp; chạy: %s%s", exeDir, formatRefreshPathCommand(shell, exeDir), shadowNote))
+	exeDir := filepath.Clean(filepath.Dir(a.exe))
+	shadowNote := ""
+	if other, broken, shadowed := findShadowingBinary(a.exe); shadowed {
+		if broken {
+			shadowNote = fmt.Sprintf(" — CẢNH BÁO symlink hỏng đang chặn \"scli\": %s", other)
 		} else {
-			tip := "thêm vào biến môi trường PATH để gọi scli từ mọi nơi"
-			if runtime.GOOS == "windows" {
-				tip = `chạy "scli install" để thêm vào PATH người dùng`
-			}
-			status := "warn"
-			if shadowBroken {
-				status = "err"
-			}
-			add("PATH", status, fmt.Sprintf("%s chưa có trong PATH (%s)%s", exeDir, tip, shadowNote))
+			shadowNote = fmt.Sprintf(" — lưu ý \"scli\" đang trỏ tới %s", other)
 		}
+	}
+	if dirInPATH(exeDir) {
+		if shadowNote != "" {
+			add("PATH", "warn", exeDir+" có trong PATH"+shadowNote)
+		} else {
+			add("PATH", "ok", exeDir+" đã có trong PATH")
+		}
+	} else if runtime.GOOS == "windows" && isDirInWindowsUserPath(exeDir) {
+		add("PATH", "warn", fmt.Sprintf("%s đã có trong User PATH (Registry) nhưng terminal này chưa nạp; chạy: %s%s", exeDir, formatRefreshPathCommand(shell, exeDir), shadowNote))
+	} else {
+		tip := "thêm vào biến môi trường PATH để gọi scli từ mọi nơi"
+		if runtime.GOOS == "windows" {
+			tip = `chạy "scli install" để thêm vào PATH người dùng`
+		}
+		add("PATH", "warn", fmt.Sprintf("%s chưa có trong PATH (%s)%s", exeDir, tip, shadowNote))
 	}
 
 	if executableExists(shell) {
@@ -132,7 +114,7 @@ func (a *app) doctor(args []string) int {
 	privPath, hasPriv := a.privatePath()
 	if !hasPriv {
 		add("Private dict", "info", `chưa khởi tạo trong thư mục hiện tại hoặc thư mục cha (dùng "scli init" nếu cần)`)
-	} else if _, err := os.Stat(privPath); errors.Is(err, os.ErrNotExist) {
+	} else if fileInfo, err := os.Stat(privPath); errors.Is(err, os.ErrNotExist) {
 		add("Private dict", "info", fmt.Sprintf("thư mục .scli có sẵn nhưng chưa có %s", privPath))
 	} else if err != nil {
 		add("Private dict", "err", fmt.Sprintf("không đọc được %s: %v", privPath, err))
@@ -152,42 +134,13 @@ func (a *app) doctor(args []string) int {
 		} else {
 			add("Private dict", "ok", detail)
 		}
-	}
-
-	// Check private symlink safety and (on Unix) directory/file permissions regardless of TOML validity.
-	if hasPriv {
-		privDir := filepath.Dir(privPath)
-		privLogCheck := filepath.Join(privDir, "log.txt")
-		var symlinkWarnings []string
-		if fileInfo, err := os.Lstat(privPath); err == nil && fileInfo.Mode()&os.ModeSymlink != 0 {
-			symlinkWarnings = append(symlinkWarnings, "private.toml là symlink")
-		}
-		if logInfo, err := os.Lstat(privLogCheck); err == nil && logInfo.Mode()&os.ModeSymlink != 0 {
-			symlinkWarnings = append(symlinkWarnings, "log.txt là symlink")
-		}
-		for _, bp := range logBackupPaths(privLogCheck) {
-			if bInfo, err := os.Lstat(bp); err == nil && bInfo.Mode()&os.ModeSymlink != 0 {
-				symlinkWarnings = append(symlinkWarnings, fmt.Sprintf("%s là symlink", filepath.Base(bp)))
-			}
-		}
-		if len(symlinkWarnings) > 0 {
-			add("Private links", "warn", strings.Join(symlinkWarnings, "; "))
-		}
 		if runtime.GOOS != "windows" {
 			var permWarnings []string
-			if dirInfo, err := os.Stat(privDir); err == nil && dirInfo.Mode().Perm()&0o077 != 0 {
+			if dirInfo, err := os.Stat(filepath.Dir(privPath)); err == nil && dirInfo.Mode().Perm()&0o077 != 0 {
 				permWarnings = append(permWarnings, fmt.Sprintf(".scli có quyền %04o (khuyến nghị 0700)", dirInfo.Mode().Perm()))
 			}
-			if fileInfo, err := os.Stat(privPath); err == nil && fileInfo.Mode().Perm()&0o077 != 0 {
+			if fileInfo.Mode().Perm()&0o077 != 0 {
 				permWarnings = append(permWarnings, fmt.Sprintf("private.toml có quyền %04o (khuyến nghị 0600)", fileInfo.Mode().Perm()))
-			}
-			if logInfo, err := os.Stat(privLogCheck); err == nil && logInfo.Mode().Perm()&0o077 != 0 {
-				permWarnings = append(permWarnings, fmt.Sprintf("log.txt có quyền %04o (khuyến nghị 0600)", logInfo.Mode().Perm()))
-			}
-			for _, bp := range logBackupPaths(privLogCheck) {
-				if bInfo, err := os.Stat(bp); err == nil && bInfo.Mode().Perm()&0o077 != 0 {
-					permWarnings = append(permWarnings, fmt.Sprintf("%s có quyền %04o (khuyến nghị 0600)", filepath.Base(bp), bInfo.Mode().Perm()))
-				}
 			}
 			if len(permWarnings) > 0 {
 				add("Private perms", "warn", strings.Join(permWarnings, "; "))
@@ -197,12 +150,10 @@ func (a *app) doctor(args []string) int {
 
 	// 7. Log files.
 	pubLog := filepath.Join(filepath.Dir(pubPath), "log.txt")
-	pubLogDetail, pubLogStatus := describeFileSizeStatus(pubLog)
-	add("Public log", pubLogStatus, pubLogDetail)
+	add("Public log", "info", describeFileSize(pubLog))
 	if hasPriv {
 		privLog := filepath.Join(filepath.Dir(privPath), "log.txt")
-		privLogDetail, privLogStatus := describeFileSizeStatus(privLog)
-		add("Private log", privLogStatus, privLogDetail)
+		add("Private log", "info", describeFileSize(privLog))
 	}
 
 	if asJSON {
@@ -239,7 +190,7 @@ func (a *app) doctor(args []string) int {
 		default:
 			badge = st.dim("[INFO]")
 		}
-		fmt.Fprintf(a.out, "%s %-*s %s\n", badge, labelWidth, c.Name+":", sanitizeTerminalText(c.Detail))
+		fmt.Fprintf(a.out, "%s %-*s %s\n", badge, labelWidth, c.Name+":", c.Detail)
 	}
 	fmt.Fprintln(a.out)
 	if errCount > 0 {
@@ -255,53 +206,16 @@ func (a *app) doctor(args []string) int {
 }
 
 func dirInPATH(target string) bool {
-	targetNorm := normalizeDirForCompare(target)
-	targetResolved := targetNorm
-	if r, err := filepath.EvalSymlinks(target); err == nil {
-		targetResolved = normalizeDirForCompare(r)
-	}
+	target = normalizeDirForCompare(target)
 	for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
-		trimmed := strings.TrimSpace(entry)
-		if runtime.GOOS == "windows" {
-			trimmed = strings.Trim(trimmed, `"`)
-			trimmed = expandWindowsEnvVars(trimmed)
-		}
-		if strings.TrimSpace(trimmed) == "" {
+		if entry == "" {
 			continue
 		}
-		norm := normalizeDirForCompare(trimmed)
-		if norm == targetNorm || norm == targetResolved {
+		if normalizeDirForCompare(entry) == target {
 			return true
-		}
-		if r, err := filepath.EvalSymlinks(trimmed); err == nil {
-			rNorm := normalizeDirForCompare(r)
-			if rNorm == targetNorm || rNorm == targetResolved {
-				return true
-			}
 		}
 	}
 	return false
-}
-
-func expandWindowsEnvVars(s string) string {
-	if !strings.ContainsRune(s, '%') {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '%' {
-			if j := strings.IndexByte(s[i+1:], '%'); j > 0 {
-				name := s[i+1 : i+1+j]
-				if val, ok := os.LookupEnv(name); ok {
-					b.WriteString(val)
-					i += j + 1
-					continue
-				}
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
 }
 
 func normalizeDirForCompare(dir string) string {
@@ -317,21 +231,8 @@ func executableExists(name string) bool {
 		return false
 	}
 	if filepath.IsAbs(name) || strings.ContainsAny(name, `/\`) {
-		info, err := os.Stat(name)
-		if err == nil {
-			if info.IsDir() {
-				return false
-			}
-			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
-				return false
-			}
-			return true
-		}
-		if runtime.GOOS == "windows" {
-			_, lpErr := exec.LookPath(name)
-			return lpErr == nil
-		}
-		return false
+		_, err := os.Stat(name)
+		return err == nil
 	}
 	_, err := exec.LookPath(name)
 	return err == nil
@@ -347,7 +248,7 @@ func invalidDictKeys(items map[string]string) []string {
 	return bad
 }
 
-func describeFileSizeStatus(path string) (string, string) {
+func describeFileSize(path string) string {
 	backups := len(logBackupPaths(path))
 	backupNote := ""
 	if backups > 0 {
@@ -357,11 +258,11 @@ func describeFileSizeStatus(path string) (string, string) {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if backups > 0 {
-				return fmt.Sprintf("%s (chưa có%s)", path, backupNote), "info"
+				return fmt.Sprintf("%s (chưa có%s)", path, backupNote)
 			}
-			return path + " (chưa có)", "info"
+			return path + " (chưa có)"
 		}
-		return fmt.Sprintf("%s (lỗi: %v)", path, err), "warn"
+		return fmt.Sprintf("%s (lỗi: %v)", path, err)
 	}
-	return fmt.Sprintf("%s (%d bytes%s)", path, info.Size(), backupNote), "info"
+	return fmt.Sprintf("%s (%d bytes%s)", path, info.Size(), backupNote)
 }

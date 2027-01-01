@@ -5,11 +5,11 @@
 # Sửa file:     scli list -e
 
 # --- Shortcuts ---
-hello = 'echo "Xin chao, day la scli!"'
+hello = 'echo Xin chao, day la scli!'
 check = 'go test ./...'
 
 # --- Examples ---
-# fb = 'flutter build apk --release && flutter build windows --release && flutter build web --release'  # CMD/Bash/PS7+
+# fb = 'flutter build apk --release && flutter build windows --release && flutter build web --release'
 # gc = 'git add -A && git commit -m "{msg}"'          # {msg}: commit message (bắt buộc)
 # gp = 'git push origin {branch=main}'                # {branch}: branch (mặc định: main)
-# serve = 'python -m http.server {port=8080}'         # {port}: cổng HTTP (mặc định: 8080)
+# port = '--ip {p=1180}'                              # {p}: IP (mặc định: 1180)

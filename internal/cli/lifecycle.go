@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,54 +31,11 @@ type githubRelease struct {
 	} `json:"assets"`
 }
 
-func isAllowedUpdateHost(host string) bool {
-	h := strings.ToLower(strings.TrimSuffix(host, "."))
-	return h == "github.com" || h == "api.github.com" || strings.HasSuffix(h, ".githubusercontent.com")
-}
-
-func (a *app) validateUpdateURL(rawURL string) error {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("URL cập nhật không hợp lệ: %w", err)
-	}
-	if strings.TrimSpace(a.releaseAPIBase) != "" {
-		if u.Scheme != "https" && u.Scheme != "http" {
-			return fmt.Errorf("scheme không được phép: %s", u.Scheme)
-		}
-		return nil
-	}
-	if u.Scheme != "https" {
-		return fmt.Errorf("từ chối tải qua giao thức không bảo mật %q (bắt buộc https)", u.Scheme)
-	}
-	if !isAllowedUpdateHost(u.Hostname()) {
-		return fmt.Errorf("từ chối host cập nhật không tin cậy: %s", u.Hostname())
-	}
-	return nil
-}
-
 func (a *app) getHTTPClient() *http.Client {
 	if a.httpClient != nil {
 		return a.httpClient
 	}
-	tr := &http.Transport{
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-	}
-	return &http.Client{
-		Transport: tr,
-		Timeout:   5 * time.Minute,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("quá nhiều lần chuyển hướng HTTP")
-			}
-			if strings.TrimSpace(a.releaseAPIBase) == "" {
-				if req.URL.Scheme != "https" || !isAllowedUpdateHost(req.URL.Hostname()) {
-					return fmt.Errorf("từ chối redirect không an toàn tới %s", req.URL.String())
-				}
-			}
-			return nil
-		},
-	}
+	return &http.Client{Timeout: 45 * time.Second}
 }
 
 func (a *app) getReleaseAPIBase() string {
@@ -89,45 +45,39 @@ func (a *app) getReleaseAPIBase() string {
 	return "https://api.github.com"
 }
 
-func isValidRepoSegment(s string) bool {
-	if s == "" || s == "." || s == ".." {
-		return false
+func trimPrefixFold(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return s[len(prefix):], true
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
-			continue
-		}
-		return false
-	}
-	return true
+	return s, false
 }
 
 func repositoryOwnerName(value string) (string, bool) {
 	value = strings.TrimSpace(value)
-	lower := strings.ToLower(value)
-	switch {
-	case strings.HasPrefix(lower, "https://github.com/"):
-		value = value[len("https://github.com/"):]
-	case strings.HasPrefix(lower, "git@github.com:"):
-		value = value[len("git@github.com:"):]
-	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
-		return "", false
-	}
-	value = strings.TrimRight(value, "/")
-	if strings.HasSuffix(strings.ToLower(value), ".git") {
+	value = strings.TrimSuffix(value, "/")
+	if len(value) >= 4 && strings.EqualFold(value[len(value)-4:], ".git") {
 		value = value[:len(value)-4]
 	}
-	value = strings.TrimRight(value, "/")
-	if value == "" || strings.ContainsAny(value, " \t\r\n?#\\@:") || strings.Count(value, "/") != 1 {
+	for _, prefix := range []string{
+		"https://github.com/",
+		"http://github.com/",
+		"ssh://git@github.com/",
+		"git@github.com:",
+	} {
+		if rest, ok := trimPrefixFold(value, prefix); ok {
+			value = rest
+			break
+		}
+	}
+	if value == "" || strings.ContainsAny(value, " \t\r\n?#") || strings.Count(value, "/") != 1 {
 		return "", false
 	}
 	parts := strings.SplitN(value, "/", 2)
 	owner, repo := parts[0], parts[1]
-	if !isValidRepoSegment(owner) || !isValidRepoSegment(repo) {
+	if owner == "" || repo == "" || owner == "." || owner == ".." || repo == "." || repo == ".." {
 		return "", false
 	}
-	return owner + "/" + repo, true
+	return value, true
 }
 
 type semver struct {
@@ -187,10 +137,7 @@ func parseSemverCorePart(s string) (int, bool) {
 }
 
 func parseSemver(s string) (semver, bool) {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "V") {
-		s = s[1:]
-	}
+	s = strings.TrimSpace(strings.TrimPrefix(s, "v"))
 	if s == "" {
 		return semver{}, false
 	}
@@ -305,7 +252,6 @@ func cmpInt(a, b int) int {
 
 func parseChecksums(data []byte) map[string]string {
 	result := map[string]string{}
-	conflict := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -322,15 +268,7 @@ func parseChecksums(data []byte) map[string]string {
 		if _, err := hex.DecodeString(sum); err != nil {
 			continue
 		}
-		name := strings.TrimPrefix(strings.TrimPrefix(fields[1], "*"), "./")
-		if conflict[name] {
-			continue
-		}
-		if prev, exists := result[name]; exists && prev != sum {
-			delete(result, name)
-			conflict[name] = true
-			continue
-		}
+		name := strings.TrimPrefix(fields[1], "*")
 		result[name] = sum
 	}
 	return result
@@ -400,10 +338,8 @@ func (a *app) update(args []string) int {
 	}
 
 	repoURL := strings.TrimSpace(os.Getenv("SCLI_REPOSITORY_URL"))
-	repoOverridden := repoURL != ""
 	if repoURL == "" {
 		repoURL = strings.TrimSpace(os.Getenv("SCLI_REPOSITORY"))
-		repoOverridden = repoURL != ""
 	}
 	if repoURL == "" {
 		repoURL = strings.TrimSpace(a.appRepository())
@@ -412,9 +348,6 @@ func (a *app) update(args []string) int {
 	if !ok {
 		fmt.Fprintln(a.err, "Binary này chưa được liên kết với GitHub repository. Hãy cài binary từ GitHub Releases hoặc build trong repository có remote origin.")
 		return 2
-	}
-	if repoOverridden {
-		fmt.Fprintf(a.err, "Lưu ý: đang dùng repository ghi đè qua biến môi trường (%s).\n", repo)
 	}
 
 	client := a.getHTTPClient()
@@ -448,9 +381,9 @@ func (a *app) update(args []string) int {
 		return 1
 	}
 
-	latest := strings.TrimPrefix(strings.TrimPrefix(release.TagName, "v"), "V")
+	latest := strings.TrimPrefix(release.TagName, "v")
 	curVer := a.appVersion()
-	current := strings.TrimPrefix(strings.TrimPrefix(curVer, "v"), "V")
+	current := strings.TrimPrefix(curVer, "v")
 	if cmp, ok := compareSemver(latest, current); ok {
 		if cmp == 0 {
 			fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", curVer)
@@ -460,15 +393,9 @@ func (a *app) update(args []string) int {
 			fmt.Fprintf(a.out, "Phiên bản hiện tại (%s) mới hơn release mới nhất (%s); không hạ cấp.\n", curVer, release.TagName)
 			return 0
 		}
-	} else {
-		if _, curIsSemver := parseSemver(curVer); curIsSemver {
-			fmt.Fprintf(a.err, "Tag release %q không phải SemVer 2.0.0 hợp lệ.\n", release.TagName)
-			return 1
-		}
-		if latest == current {
-			fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", curVer)
-			return 0
-		}
+	} else if latest == current {
+		fmt.Fprintf(a.out, "SCLI đã ở phiên bản mới nhất (%s).\n", curVer)
+		return 0
 	}
 
 	if checkOnly {
@@ -498,14 +425,6 @@ func (a *app) update(args []string) int {
 		return 1
 	}
 
-	if err := a.validateUpdateURL(checksumsURL); err != nil {
-		fmt.Fprintf(a.err, "URL checksums.txt bị từ chối: %v\n", err)
-		return 1
-	}
-	if err := a.validateUpdateURL(assetURL); err != nil {
-		fmt.Fprintf(a.err, "URL binary cập nhật bị từ chối: %v\n", err)
-		return 1
-	}
 	csReq, err := a.newGitHubRequest(checksumsURL, "")
 	if err != nil {
 		fmt.Fprintf(a.err, "Không tạo được request tải checksums.txt: %v\n", err)
@@ -516,18 +435,10 @@ func (a *app) update(args []string) int {
 		fmt.Fprintf(a.err, "Không tải được checksums.txt: %v\n", err)
 		return 1
 	}
-	csData, csReadErr := io.ReadAll(io.LimitReader(csResp.Body, maxMetadataBytes+1))
+	csData, csReadErr := io.ReadAll(io.LimitReader(csResp.Body, maxMetadataBytes))
 	_ = csResp.Body.Close()
-	if csResp.StatusCode == http.StatusForbidden || csResp.StatusCode == http.StatusTooManyRequests {
-		fmt.Fprintf(a.err, "Tải checksums.txt bị giới hạn tốc độ (HTTP %d). Thử lại sau hoặc đặt GITHUB_TOKEN.\n", csResp.StatusCode)
-		return 1
-	}
 	if csResp.StatusCode != http.StatusOK || csReadErr != nil {
 		fmt.Fprintf(a.err, "Tải checksums.txt thất bại (HTTP %d).\n", csResp.StatusCode)
-		return 1
-	}
-	if len(csData) > maxMetadataBytes {
-		fmt.Fprintln(a.err, "checksums.txt vượt giới hạn kích thước cho phép.")
 		return 1
 	}
 	expectedHash, hasHash := parseChecksums(csData)[assetName]
@@ -547,19 +458,11 @@ func (a *app) update(args []string) int {
 		return 1
 	}
 	defer downloadResp.Body.Close()
-	if downloadResp.StatusCode == http.StatusForbidden || downloadResp.StatusCode == http.StatusTooManyRequests {
-		fmt.Fprintf(a.err, "Tải bản cập nhật bị giới hạn tốc độ (HTTP %d). Thử lại sau hoặc đặt GITHUB_TOKEN.\n", downloadResp.StatusCode)
-		return 1
-	}
 	if downloadResp.StatusCode != http.StatusOK {
 		fmt.Fprintf(a.err, "Tải bản cập nhật thất bại: HTTP %d.\n", downloadResp.StatusCode)
 		return 1
 	}
 
-	if strings.TrimSpace(a.exe) == "" {
-		fmt.Fprintln(a.err, "Không xác định được đường dẫn executable hiện tại.")
-		return 1
-	}
 	tmp, err := os.CreateTemp(filepath.Dir(a.exe), ".scli-update-*")
 	if err != nil {
 		fmt.Fprintf(a.err, "Không tạo được file tạm: %v\n", err)
@@ -567,9 +470,8 @@ func (a *app) update(args []string) int {
 	}
 	tmpPath := tmp.Name()
 	n, copyErr := io.Copy(tmp, io.LimitReader(downloadResp.Body, maxBinaryBytes+1))
-	syncErr := tmp.Sync()
 	closeErr := tmp.Close()
-	if copyErr != nil || syncErr != nil || closeErr != nil || n > maxBinaryBytes {
+	if copyErr != nil || closeErr != nil || n > maxBinaryBytes {
 		_ = os.Remove(tmpPath)
 		fmt.Fprintln(a.err, "Không ghi được file cập nhật hoặc dung lượng vượt giới hạn.")
 		return 1
@@ -582,11 +484,7 @@ func (a *app) update(args []string) int {
 	}
 
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmpPath, 0o755); err != nil {
-			_ = os.Remove(tmpPath)
-			fmt.Fprintf(a.err, "Không cấp quyền thực thi cho bản cập nhật: %v\n", err)
-			return 1
-		}
+		_ = os.Chmod(tmpPath, 0o755)
 		if err := os.Rename(tmpPath, a.exe); err != nil {
 			_ = os.Remove(tmpPath)
 			fmt.Fprintf(a.err, "Không thay được file SCLI: %v\n", err)
@@ -596,7 +494,7 @@ func (a *app) update(args []string) int {
 		return 0
 	}
 
-	bakPath := tmpPath + ".bak"
+	bakPath := a.exe + ".bak"
 	if err := validateBatchPath(tmpPath, a.exe, bakPath); err != nil {
 		_ = os.Remove(tmpPath)
 		fmt.Fprintln(a.err, "Đường dẫn executable chứa ký tự không hợp lệ.")
@@ -608,33 +506,31 @@ func (a *app) update(args []string) int {
 		fmt.Fprintln(a.err, "Đường dẫn script cập nhật chứa ký tự không hợp lệ.")
 		return 1
 	}
+	escTmp := escapeBatchPath(tmpPath)
+	escExe := escapeBatchPath(a.exe)
+	escBak := escapeBatchPath(bakPath)
 	content := "@echo off\r\n" +
-		"chcp 65001 >nul 2>&1\r\n" +
-		"set \"TRIES=0\"\r\n" +
-		":retry\r\n" +
+		"setlocal\r\n" +
+		"set /a retry=0\r\n" +
+		":wait_loop\r\n" +
 		"ping -n 2 127.0.0.1 >nul\r\n" +
-		"copy /y \"%SCLI_EXE%\" \"%SCLI_BAK%\" >nul 2>&1\r\n" +
-		"move /y \"%SCLI_TMP%\" \"%SCLI_EXE%\" >nul 2>&1\r\n" +
-		"if not errorlevel 1 goto ok\r\n" +
-		"set /a TRIES+=1 >nul\r\n" +
-		"if %TRIES% LSS 15 goto retry\r\n" +
-		"if exist \"%SCLI_BAK%\" move /y \"%SCLI_BAK%\" \"%SCLI_EXE%\" >nul 2>&1\r\n" +
-		"del /q /f \"%SCLI_TMP%\" >nul 2>&1\r\n" +
-		"goto done\r\n" +
-		":ok\r\n" +
-		"del /q /f \"%SCLI_BAK%\" >nul 2>&1\r\n" +
-		":done\r\n" +
+		"copy /y \"" + escExe + "\" \"" + escBak + "\" >nul 2>&1\r\n" +
+		"move /y \"" + escTmp + "\" \"" + escExe + "\" >nul\r\n" +
+		"if errorlevel 1 (\r\n" +
+		"  set /a retry+=1\r\n" +
+		"  if %retry% LSS 5 goto wait_loop\r\n" +
+		"  if exist \"" + escBak + "\" move /y \"" + escBak + "\" \"" + escExe + "\" >nul 2>&1\r\n" +
+		"  del /q /f \"" + escTmp + "\" >nul 2>&1\r\n" +
+		") else (\r\n" +
+		"  del /q /f \"" + escBak + "\" >nul 2>&1\r\n" +
+		")\r\n" +
 		"del \"%~f0\" >nul 2>&1\r\n"
 	if err := os.WriteFile(batPath, []byte(content), 0o600); err != nil {
 		_ = os.Remove(tmpPath)
 		fmt.Fprintf(a.err, "Không tạo được script cập nhật: %v\n", err)
 		return 1
 	}
-	if err := startWindowsHiddenBatchWithEnv(batPath, map[string]string{
-		"SCLI_EXE": a.exe,
-		"SCLI_TMP": tmpPath,
-		"SCLI_BAK": bakPath,
-	}); err != nil {
+	if err := startWindowsHiddenBatch(batPath); err != nil {
 		_ = os.Remove(tmpPath)
 		_ = os.Remove(batPath)
 		fmt.Fprintf(a.err, "Không khởi chạy được trình cập nhật: %v\n", err)
@@ -669,14 +565,22 @@ func (a *app) privateDirsForUninstall() []string {
 	return dirs
 }
 
-func isFilesystemRoot(dir string) bool {
-	clean := filepath.Clean(dir)
-	return clean == "" || clean == "." || filepath.Dir(clean) == clean
-}
-
-func safeDirPrefix(dir string) string {
-	norm := strings.TrimRight(normalizeDirForCompare(dir), string(filepath.Separator))
-	return norm + string(filepath.Separator)
+func (a *app) removePrivateDirsForUninstall(dirs []string) {
+	exeClean := normalizeDirForCompare(filepath.Clean(a.exe))
+	for _, dir := range dirs {
+		dirPrefix := normalizeDirForCompare(dir) + string(filepath.Separator)
+		if strings.HasPrefix(exeClean, dirPrefix) {
+			// Rare edge case: binary itself sits inside .scli/. Remove dict & logs only.
+			_ = os.Remove(filepath.Join(dir, "private.toml"))
+			privLog := filepath.Join(dir, "log.txt")
+			_ = os.Remove(privLog)
+			removeLogBackups(privLog)
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(a.err, "Cảnh báo: không xóa được thư mục private %s: %v\n", dir, err)
+		}
+	}
 }
 
 func (a *app) uninstall(args []string) int {
@@ -698,28 +602,9 @@ func (a *app) uninstall(args []string) int {
 		}
 	}
 
-	if strings.TrimSpace(a.exe) == "" {
-		fmt.Fprintln(a.err, "Không xác định được đường dẫn executable SCLI.")
-		return 1
-	}
-
-	publicPath := a.publicPath()
-	logPath := filepath.Join(filepath.Dir(publicPath), "log.txt")
-	var privDirs []string
-	if removeAll {
-		privDirs = a.privateDirsForUninstall()
-	}
-
 	if !assumeYes {
 		if removeAll {
-			fmt.Fprintln(a.err, "Bạn có chắc muốn gỡ toàn bộ SCLI khỏi máy (gồm binary, public.toml, log.txt)?")
-			if len(privDirs) > 0 {
-				fmt.Fprintln(a.err, "Các thư mục .scli private sẽ bị xóa:")
-				for _, d := range privDirs {
-					fmt.Fprintf(a.err, "  - %s\n", d)
-				}
-			}
-			fmt.Fprint(a.err, "Xác nhận gỡ? (y/N): ")
+			fmt.Fprint(a.err, "Bạn có chắc muốn gỡ toàn bộ SCLI khỏi máy (gồm binary, public.toml, log.txt và thư mục .scli private)? (y/N): ")
 		} else {
 			fmt.Fprint(a.err, "Bạn có chắc muốn gỡ SCLI khỏi máy? Các file public.toml và log.txt cạnh binary sẽ bị xóa. (y/N): ")
 		}
@@ -730,84 +615,48 @@ func (a *app) uninstall(args []string) int {
 		}
 	}
 
+	publicPath := a.publicPath()
+	logPath := filepath.Join(filepath.Dir(publicPath), "log.txt")
+	var privDirs []string
+	if removeAll {
+		privDirs = a.privateDirsForUninstall()
+	}
+
 	if runtime.GOOS == "windows" {
+		// Validate all paths and create + launch the cleanup script BEFORE
+		// mutating PATH or deleting any user data.
 		batPath := filepath.Join(filepath.Dir(a.exe), ".scli-uninstall-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".bat")
 		backups := logBackupPaths(logPath)
-		pathsToCheck := []string{a.exe, publicPath, logPath, logPath + ".lock", batPath}
+		pathsToCheck := []string{a.exe, publicPath, logPath, batPath}
 		pathsToCheck = append(pathsToCheck, backups...)
-		for _, d := range privDirs {
-			privLog := filepath.Join(d, "log.txt")
-			pathsToCheck = append(pathsToCheck, d, filepath.Join(d, "private.toml"), privLog, privLog+".lock")
-			pathsToCheck = append(pathsToCheck, logBackupPaths(privLog)...)
-		}
+		pathsToCheck = append(pathsToCheck, privDirs...)
 		if err := validateBatchPath(pathsToCheck...); err != nil {
 			fmt.Fprintln(a.err, "Đường dẫn chứa ký tự không hợp lệ; chưa thay đổi dữ liệu nào.")
 			return 1
 		}
 
-		envVars := map[string]string{
-			"SCLI_U_EXE":  a.exe,
-			"SCLI_U_PUB":  publicPath,
-			"SCLI_U_LOG":  logPath,
-			"SCLI_U_LOCK": logPath + ".lock",
-		}
 		var sb strings.Builder
 		sb.WriteString("@echo off\r\n")
-		sb.WriteString("chcp 65001 >nul 2>&1\r\n")
-		sb.WriteString("set \"TRIES=0\"\r\n")
-		sb.WriteString(":retry\r\n")
-		sb.WriteString("ping -n 2 127.0.0.1 >nul\r\n")
-		sb.WriteString("del /q /f \"%SCLI_U_EXE%\" >nul 2>&1\r\n")
-		sb.WriteString("if not exist \"%SCLI_U_EXE%\" goto del_rest\r\n")
-		sb.WriteString("set /a TRIES+=1 >nul\r\n")
-		sb.WriteString("if %TRIES% LSS 15 goto retry\r\n")
-		sb.WriteString(":del_rest\r\n")
-		sb.WriteString("del /q /f \"%SCLI_U_PUB%\" >nul 2>&1\r\n")
-		sb.WriteString("del /q /f \"%SCLI_U_LOG%\" >nul 2>&1\r\n")
-		sb.WriteString("del /q /f \"%SCLI_U_LOCK%\" >nul 2>&1\r\n")
-		for idx, bp := range backups {
-			key := fmt.Sprintf("SCLI_U_BK_%d", idx)
-			envVars[key] = bp
-			sb.WriteString("del /q /f \"%" + key + "%\" >nul 2>&1\r\n")
+		sb.WriteString("ping -n 3 127.0.0.1 >nul\r\n")
+		sb.WriteString("del /q /f \"" + escapeBatchPath(a.exe) + "\" >nul 2>&1\r\n")
+		sb.WriteString("del /q /f \"" + escapeBatchPath(publicPath) + "\" >nul 2>&1\r\n")
+		sb.WriteString("del /q /f \"" + escapeBatchPath(logPath) + "\" >nul 2>&1\r\n")
+		for _, bp := range backups {
+			sb.WriteString("del /q /f \"" + escapeBatchPath(bp) + "\" >nul 2>&1\r\n")
 		}
-		exeResolved := filepath.Clean(a.exe)
-		if r, err := filepath.EvalSymlinks(exeResolved); err == nil {
-			exeResolved = r
-		}
-		exeClean := normalizeDirForCompare(exeResolved)
-		for idx, dir := range privDirs {
-			if isFilesystemRoot(dir) {
-				continue
-			}
-			dirCheck := dir
-			if r, err := filepath.EvalSymlinks(dirCheck); err == nil {
-				dirCheck = r
-			}
-			if isFilesystemRoot(dirCheck) {
-				continue
-			}
-			dirPrefix := safeDirPrefix(dirCheck)
+		exeClean := normalizeDirForCompare(filepath.Clean(a.exe))
+		for _, dir := range privDirs {
+			dirPrefix := normalizeDirForCompare(dir) + string(filepath.Separator)
 			if strings.HasPrefix(exeClean, dirPrefix) {
 				privLog := filepath.Join(dir, "log.txt")
-				kDict := fmt.Sprintf("SCLI_U_PD_%d", idx)
-				kLog := fmt.Sprintf("SCLI_U_PL_%d", idx)
-				kLock := fmt.Sprintf("SCLI_U_PLK_%d", idx)
-				envVars[kDict] = filepath.Join(dir, "private.toml")
-				envVars[kLog] = privLog
-				envVars[kLock] = privLog + ".lock"
-				sb.WriteString("del /q /f \"%" + kDict + "%\" >nul 2>&1\r\n")
-				sb.WriteString("del /q /f \"%" + kLog + "%\" >nul 2>&1\r\n")
-				sb.WriteString("del /q /f \"%" + kLock + "%\" >nul 2>&1\r\n")
-				for j, pbp := range logBackupPaths(privLog) {
-					kPB := fmt.Sprintf("SCLI_U_PB_%d_%d", idx, j)
-					envVars[kPB] = pbp
-					sb.WriteString("del /q /f \"%" + kPB + "%\" >nul 2>&1\r\n")
+				sb.WriteString("del /q /f \"" + escapeBatchPath(filepath.Join(dir, "private.toml")) + "\" >nul 2>&1\r\n")
+				sb.WriteString("del /q /f \"" + escapeBatchPath(privLog) + "\" >nul 2>&1\r\n")
+				for _, pbp := range logBackupPaths(privLog) {
+					sb.WriteString("del /q /f \"" + escapeBatchPath(pbp) + "\" >nul 2>&1\r\n")
 				}
 				continue
 			}
-			kDir := fmt.Sprintf("SCLI_U_DIR_%d", idx)
-			envVars[kDir] = dir
-			sb.WriteString("rmdir /s /q \"%" + kDir + "%\" >nul 2>&1\r\n")
+			sb.WriteString("rmdir /s /q \"" + escapeBatchPath(dir) + "\" >nul 2>&1\r\n")
 		}
 		sb.WriteString("del \"%~f0\" >nul 2>&1\r\n")
 
@@ -815,7 +664,7 @@ func (a *app) uninstall(args []string) int {
 			fmt.Fprintf(a.err, "Không tạo được script gỡ cài đặt (chưa xóa file hay PATH): %v\n", err)
 			return 1
 		}
-		if err := startWindowsHiddenBatchWithEnv(batPath, envVars); err != nil {
+		if err := startWindowsHiddenBatch(batPath); err != nil {
 			_ = os.Remove(batPath)
 			fmt.Fprintf(a.err, "Không khởi chạy được trình gỡ cài đặt (chưa xóa file hay PATH): %v\n", err)
 			return 1
@@ -828,13 +677,6 @@ func (a *app) uninstall(args []string) int {
 		return 0
 	}
 
-	// Resolve symlink target BEFORE deleting a.exe so EvalSymlinks succeeds.
-	exeResolved := filepath.Clean(a.exe)
-	if r, err := filepath.EvalSymlinks(exeResolved); err == nil {
-		exeResolved = r
-	}
-	exeClean := normalizeDirForCompare(exeResolved)
-
 	var failed []string
 	removeIfExists := func(path string) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -845,29 +687,18 @@ func (a *app) uninstall(args []string) int {
 		removeIfExists(bp)
 	}
 	removeIfExists(logPath)
-	removeIfExists(logPath + ".lock")
 	removeIfExists(publicPath)
 	removeIfExists(a.exe)
 	if removeAll {
+		exeClean := normalizeDirForCompare(filepath.Clean(a.exe))
 		for _, dir := range privDirs {
-			if isFilesystemRoot(dir) {
-				continue
-			}
-			dirCheck := dir
-			if r, err := filepath.EvalSymlinks(dirCheck); err == nil {
-				dirCheck = r
-			}
-			if isFilesystemRoot(dirCheck) {
-				continue
-			}
-			dirPrefix := safeDirPrefix(dirCheck)
+			dirPrefix := normalizeDirForCompare(dir) + string(filepath.Separator)
 			if strings.HasPrefix(exeClean, dirPrefix) {
 				privLog := filepath.Join(dir, "log.txt")
 				for _, pbp := range logBackupPaths(privLog) {
 					removeIfExists(pbp)
 				}
 				removeIfExists(privLog)
-				removeIfExists(privLog + ".lock")
 				removeIfExists(filepath.Join(dir, "private.toml"))
 				continue
 			}
@@ -893,6 +724,10 @@ type pathUpdateResult struct {
 	Broadcasted    bool
 }
 
+func powershellQuote(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
+}
+
 func normalizeWinPathEntry(p string) string {
 	p = strings.TrimSpace(p)
 	p = strings.Trim(p, `"`)
@@ -900,11 +735,9 @@ func normalizeWinPathEntry(p string) string {
 	if p == "" {
 		return ""
 	}
+	// Preserve trailing backslash on drive roots like "C:\".
 	if len(p) > 3 || (len(p) > 1 && p[1] != ':') {
 		p = strings.TrimRight(p, `\/`)
-	}
-	if len(p) == 2 && p[1] == ':' {
-		p += `\`
 	}
 	return p
 }
@@ -967,10 +800,7 @@ func findShadowingBinary(exePath string) (found string, broken bool, shadowed bo
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		dir = strings.TrimSpace(strings.Trim(dir, `"`))
-		if runtime.GOOS == "windows" {
-			dir = expandWindowsEnvVars(dir)
-		}
-		if strings.TrimSpace(dir) == "" {
+		if dir == "" {
 			continue
 		}
 		for _, name := range names {
@@ -1015,15 +845,7 @@ func (a *app) installToPath(args []string) int {
 		return 2
 	}
 
-	if strings.TrimSpace(a.exe) == "" {
-		fmt.Fprintln(a.err, "Không xác định được đường dẫn executable SCLI.")
-		return 1
-	}
 	dir := filepath.Dir(a.exe)
-	if dir == "" || dir == "." || !filepath.IsAbs(dir) {
-		fmt.Fprintf(a.err, "Đường dẫn executable không hợp lệ: %q\n", a.exe)
-		return 1
-	}
 	res, err := a.updateWindowsUserPathDetailed(dir, false)
 	if err != nil {
 		fmt.Fprintf(a.err, "Không thêm SCLI vào PATH người dùng: %v\n", err)
@@ -1031,16 +853,13 @@ func (a *app) installToPath(args []string) int {
 	}
 
 	publicPath := a.publicPath()
-	defaultPublic := "# Public shortcuts — dùng chung cho mọi project.\nhello = 'echo \"Xin chao, day la scli!\"'\ncheck = 'go test ./...'\n"
-	if f, err := os.OpenFile(publicPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
-		_, wErr := f.WriteString(defaultPublic)
-		cErr := f.Close()
-		if wErr != nil || cErr != nil {
-			_ = os.Remove(publicPath)
-			fmt.Fprintln(a.err, "Không tạo được public.toml.")
+	if _, err := os.Stat(publicPath); errors.Is(err, os.ErrNotExist) {
+		defaultPublic := "# Public shortcuts — dùng chung cho mọi project.\nhello = 'echo Xin chao, day la scli!'\ncheck = 'go test ./...'\n"
+		if err := os.WriteFile(publicPath, []byte(defaultPublic), 0o644); err != nil {
+			fmt.Fprintf(a.err, "Không tạo được public.toml: %v\n", err)
 			return 1
 		}
-	} else if !errors.Is(err, os.ErrExist) {
+	} else if err != nil {
 		fmt.Fprintf(a.err, "Không kiểm tra được public.toml: %v\n", err)
 		return 1
 	}
@@ -1048,10 +867,8 @@ func (a *app) installToPath(args []string) int {
 	st := a.outStyle()
 	if res.AlreadyPresent {
 		fmt.Fprintf(a.out, "%s\n", st.green(fmt.Sprintf("%s đã có sẵn trong PATH người dùng (đã xác minh Registry).", dir)))
-	} else if res.Broadcasted {
-		fmt.Fprintf(a.out, "%s\n", st.green(fmt.Sprintf("Đã thêm %s vào PATH người dùng (đã xác minh Registry & thông báo hệ thống).", dir)))
 	} else {
-		fmt.Fprintf(a.out, "%s\n", st.green(fmt.Sprintf("Đã thêm %s vào PATH người dùng (đã xác minh Registry; chưa gửi được thông báo hệ thống — hãy mở terminal mới).", dir)))
+		fmt.Fprintf(a.out, "%s\n", st.green(fmt.Sprintf("Đã thêm %s vào PATH người dùng (đã xác minh Registry & thông báo hệ thống).", dir)))
 	}
 
 	if other, broken, shadowed := findShadowingBinary(a.exe); shadowed {
