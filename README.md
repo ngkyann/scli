@@ -50,37 +50,50 @@ scli doctor
 scli hello
 
 # Thêm và chạy shortcut mới
-scli add gs='git status'
+scli add gs 'git status'
 scli gs
 
-# Shortcut có tham số bắt buộc & mặc định
-scli add gc='git add -A && git commit -m "{msg}"'
-scli gc msg="fix bug"
+# Shortcut có tham số bắt buộc & mặc định (tự dùng default, không hỏi)
+scli add gc 'git add -A && git commit -m "{msg}"'
+scli gc msg "fix bug"
 
-scli add gp='git push origin {branch=main}'
-scli gp
-scli gp branch=feature-x
-scli gp --skip
+scli add gp 'git push origin {branch=main}'
+scli gp                     # tự dùng branch=main
+scli gp branch feature-x    # ghi đè
 
-# Xem, sửa, đổi tên, xóa
+# Mặc định có hỏi xác nhận (nhấn Enter để dùng default)
+scli add deploy 'git push origin {?branch=main}'
+scli deploy
+
+# Xem, sửa, đổi tên, xóa (hỗ trợ cả lệnh rút gọn: rn, rm, wi, dt, ver, cp, tt, in, up, un)
 scli list -v
 scli edit gc
-scli rename gp = push
-scli remove gs
+scli rn gp push
+scli rm gs
 
 # Tham chiếu shortcut khác (private hiện tại -> public; -g chỉ public)
-scli add base='echo hello {who=world}'
-scli add welcome='{@base} && echo done'
-scli welcome who=An
+scli add base 'echo hello {who=world}'
+scli add welcome '{@base} && echo done'
+scli welcome who An
 ```
 
 Muốn thực hành thử toàn bộ lệnh mà không ảnh hưởng cấu hình thật? Chạy chế độ sandbox:
 
 ```sh
-scli tutorial            # Toàn bộ hướng dẫn (thư mục tạm, tự xóa khi thoát)
-scli tutorial --basic    # Chỉ phần cơ bản
-scli tutorial --exit     # Dọn sạch sandbox cũ nếu còn sót
+scli tt            # Toàn bộ hướng dẫn (thư mục tạm, tự xóa khi thoát)
+scli tt -b         # Chỉ phần cơ bản (--basic)
+scli tt -x         # Dọn sạch sandbox cũ nếu còn sót (--exit)
 ```
+
+---
+
+## Khi nào nên dùng SCLI?
+
+Giá trị chính của SCLI (cho cả người dùng lẫn AI agent) là **chuẩn hóa workflow nhiều bước, giảm gõ sai flag, dry-run an toàn (`-s`/`-t`), che secret (`***`) và audit log tập trung** — không phải để rút ngắn các lệnh 1–2 từ.
+
+- **Nên dùng** cho lệnh dài (**≥ 60 ký tự**) hoặc **đa bước** (build, test, deploy, release, docker compose, git chain). Độ lệch so với chạy trực tiếp là `< 1%` với tác vụ nặng.
+- **Không nên bọc** lệnh siêu nhẹ 1–2 từ như `git status -s` hoặc `git diff`: bản thân `scli` khởi động chỉ `~18.7 ms`, nhưng trên Windows PowerShell 5.1 việc spawn shell con tốn thêm `~174 ms` (chậm ~4.6× so với raw).
+- **Mẹo cho AI agent:** đặt biến môi trường `NO_COLOR=1` thay vì lặp `--no-color` ở mỗi lệnh để tiết kiệm thêm `+11 chars` (~3 tokens/lần). Xem số liệu đo thực tế tại [docs/AGENT_BENCHMARK.md](docs/AGENT_BENCHMARK.md).
 
 ---
 

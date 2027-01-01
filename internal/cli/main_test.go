@@ -54,7 +54,7 @@ func TestPlaceholdersAndExpansion(t *testing.T) {
 	}
 
 	a := newTestApp(t)
-	expanded, err := a.expand(command, map[string]string{"msg": "fix bug", "branch": "feature"}, false)
+	expanded, err := a.expand(command, map[string]string{"msg": "fix bug", "branch": "feature"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,13 +63,11 @@ func TestPlaceholdersAndExpansion(t *testing.T) {
 		t.Fatalf("expand = %q, want %q", expanded, want)
 	}
 
-	expanded, err = a.expand(command, nil, true)
-	if err == nil {
-		t.Fatal("--skip should fail for required placeholder")
+	if _, err = a.expand(command, nil); err == nil {
+		t.Fatal("empty stdin should fail for required placeholder")
 	}
-	_, err = a.expand(`echo {branch=main}`, nil, true)
-	if err != nil {
-		t.Fatal(err)
+	if got, err := a.expand(`echo {branch=main}`, nil); err != nil || got != "echo main" {
+		t.Fatalf("expand default = %q, %v", got, err)
 	}
 }
 
@@ -171,7 +169,7 @@ func TestManagementCommands(t *testing.T) {
 	if err := os.WriteFile(public, []byte("hello = 'echo hello'\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := a.run([]string{"-g", "add", "fb=flutter build apk"}); code != 0 {
+	if code := a.run([]string{"-g", "add", "fb", "flutter build apk"}); code != 0 {
 		t.Fatalf("add public: %d", code)
 	}
 	items, err := a.loadDict(public)

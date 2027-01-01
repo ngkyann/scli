@@ -329,10 +329,10 @@ func (a *app) update(args []string) int {
 	checkOnly := false
 	for _, arg := range args {
 		switch arg {
-		case "--check":
+		case "-c", "--check":
 			checkOnly = true
 		default:
-			fmt.Fprintf(a.err, "Tham số không hợp lệ: %s\nCú pháp: scli update [--check]\n", arg)
+			fmt.Fprintf(a.err, "Tham số không hợp lệ: %s\nCú pháp: scli update|up [-c|--check]\n", arg)
 			return 2
 		}
 	}

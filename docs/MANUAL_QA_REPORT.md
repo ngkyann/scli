@@ -1,4 +1,53 @@
-# Báo cáo QA & Hiệu năng — SCLI `0.1.9`
+# Báo cáo QA & Hiệu năng — SCLI `0.2.0`
+
+- **Ngày thực hiện:** 2027-01-01
+- **Binary kiểm thử:** `scli.exe` (`scli 0.2.0`, `windows/amd64`, **7.995.392 bytes ≈ 7,62 MiB**, build `-trimpath -ldflags "-s -w"` trong sandbox tạm `%TEMP%\scli-qa-020-*`, đã tự dọn sạch `Sandbox cleaned: True`)
+- **Kiểm thử tự động:** `gofmt -l .`, `go vet ./...`, `go test -count=1 ./...` (**`ok scli/internal/cli 9.085s`**, gồm test regression `0.2.0`, `doctor`/`-f`/`-s`, `direct exec` & 4 fuzz seed suite)
+- **Fuzz smoke (cả 4 target, 2s/target):** **4/4 PASS** — `FuzzParsePlaceholders` (`189.809` execs, `4,476s`), `FuzzValidatePlaceholders` (`186.299` execs, `5,167s`), `FuzzExpandDetailed` (`302` execs, `3,912s`), `FuzzLoadDictContent` (`380` execs, `3,962s`)
+- **Kết quả E2E, bảo mật, scale & đa luồng:** **`136 / 136 PASSED, 0 FAILED`**
+
+## 0.0.1. Phạm vi E2E `0.2.0` (`136 / 136 PASS`)
+- **Core, Alias & Help:** `version`/`ver`/`-V`/`--version` (`scli 0.2.0`), `help <alias>` cho toàn bộ 27 lệnh/alias (`ver`, `rn`, `rm`, `wi`, `dt`, `cp`, `tt`, `in`, `up`, `un`, ...), `--nc`, chặn `-g -p`, chặn `-p` rỗng/chưa `init`, từ chối alias/flag đã bỏ (`--global`, `--n`, `--advanced`, `--no-pause`, `--skip`, `up -c --bad`).
+- **Cú pháp không dấu `=` & Migration:** chặn `add k=v`, `add k=v extra`, `set k=v`, `rn a = b`, `log -e PATH=x`, `param=value`, `add foo --badflag`; vẫn cho phép `add port '--ip {p=1180}'` và giá trị raw bắt đầu bằng `-` (`-v --race`).
+- **Placeholder, Wrapper & Tham chiếu:** `{branch=main}` tự dùng mặc định, `{?branch=main}` hỏi xác nhận & Enter dùng mặc định (`wi -j` báo `"prompt": true`), chặn `{?nodef}` / `{raw:secret:tok}` / `{secret:raw:tok}` / `{bad name}`, `NUM(12,5)`/`STR()`/`SEC()`, `SECRET()` cũ giữ literal; `{@key}`, `REF(key)`, `@key`, literal `@ngkyann`, chặn traversal/cross-dir `.scli/`, override private & cô lập `-g`, kế thừa `_no_log`.
+- **Bảo mật chéo shell:** CMD (`\%OS%`, `\!PATH!`, `a" & echo PWNED & "b`, `a | echo PWNED`, Unicode tiếng Việt, `sayq` có ngoặc kép) và PowerShell 5.1 lồng `"$(Write-Output "{msg}")"` (`a b c`, `$(whoami)`, `\u2019`, `"; New-Item ...; "`), cảnh báo bẫy `;` trên cả `add` lẫn `edit`.
+- **Doctor nâng cấp (`dt`/`-j`/`-f`/`-s`):** báo cùng lúc `badph`, `badref` (kèm gợi ý `ok`), chu trình `cyca -> cycb -> cyca`, `oldsec` (`SECRET()` cũ không in plaintext secret), `pstrap`, `[_no_log]` mồ côi và `Public log lock` cũ kèm `hint`; `dt -f -j` tự dọn lock & `ghost`; `dt -s` trả `exit 1` trên dict chỉ có warning.
+- **Log / Completion / Tutorial / Lifecycle:** `log -n 3 -j`, `log -e -o`, `log -c`, `cp` (`bash`/`zsh`/`fish`/`powershell`/`pwsh`), `tt -b --au`, `tt --ad --au`, `tt -x`, guards `up`/`un`/`in`.
+
+## 0.0.2. Direct Exec Fast-Path (`0.2.0`, Windows PowerShell 5.1, `git status -s`, 5 lần median)
+
+| Phương thức | Median | So với `raw` | So với `pwsh5.1` |
+| --- | ---: | ---: | ---: |
+| `raw git status -s` | **41,1 ms** | Mốc chuẩn | — |
+| `scli --nc gs` *(direct exec, mặc định `0.2.0`)* | **67,2 ms** | `+26,1 ms` | **4,13× nhanh hơn** |
+| `scli --nc gs` *(`SCLI_NO_DIRECT_EXEC=1`, via `powershell.exe`)* | **277,7 ms** | `+236,6 ms` | Mốc cũ |
+
+## 0.0.3. Hiệu năng `0.2.0` trên `1.516` shortcut (`public.toml` = `42.412 bytes`) & so sánh `0.1.9`
+
+| Thao tác | `0.1.9` (Median) | `0.2.0` (Median) | `0.2.0` (Min – Max) | Chênh lệch |
+| --- | ---: | ---: | ---: | ---: |
+| `list` | 17,90 ms | **17,04 ms** | 16,72 – 18,34 ms | −0,86 ms |
+| `list -v` | 18,35 ms | **16,96 ms** | 16,47 – 18,29 ms | −1,39 ms |
+| `list -j` (`--json`) | 19,79 ms | **18,64 ms** | 17,56 – 19,20 ms | −1,15 ms |
+| `list sc_14` | 15,63 ms | **14,70 ms** | 14,37 – 14,85 ms | −0,93 ms |
+| `wi sc_0750` (`which`) | 15,41 ms | **14,11 ms** | 13,91 – 14,39 ms | −1,30 ms |
+| `dt -j` (`doctor --json`) | 32,39 ms | **31,09 ms** | 29,55 – 32,12 ms | −1,30 ms |
+| `__complete sc_14` | 16,21 ms | **15,37 ms** | 14,50 – 16,91 ms | −0,84 ms |
+| `ref_diamond -t` (12 tầng + diamond) | 22,72 ms | **19,84 ms** | 19,25 – 20,38 ms | −2,88 ms |
+
+## 0.0.4. Stress đa luồng & Log Rotation Storm (`0.2.0`)
+
+| Đợt chạy | Kết quả | Wall-clock `0.2.0` | So với `0.1.9` |
+| --- | --- | ---: | ---: |
+| `24× CMD` | **24/24 OK**, **24/24 dòng log** | **2.601,1 ms** *(burst đầu ngay sau copy exe trong sandbox)* | `437,8 ms` |
+| `24× Mixed` (`12× CMD + 12× PowerShell`) | **24/24 OK**, **24/24 dòng log** | **832,3 ms** | `915,1 ms` (−82,8 ms) |
+| `48× Rotation storm` (`MAX_BYTES=512`, `BACKUPS=3`) | **48/48 OK**, backups `['log.txt.1', 'log.txt.2', 'log.txt.3']`, **27 entry JSON hợp lệ** (`0` dòng hỏng), `tail_ok=True` | **319,4 ms** | `333,1 ms` (−13,7 ms) |
+
+> **Giới hạn đợt chạy `0.2.0`:** Chưa kiểm thử live Git Bash trong sandbox Windows (bị chặn MSYS2 `0xC0000022`), không chạy `scli in`/`un -y` lên `PATH` thật, và không tải `scli up` qua mạng thật. Lưu ý `24× CMD` đầu tiên đạt `2.601,1 ms` do đột biến quét file/lock contention ngay sau khi copy binary mới trong sandbox (trong khi `24× Mixed` kế tiếp gồm cả PowerShell chỉ mất `832,3 ms` và `48× Rotation storm` chỉ mất `319,4 ms`).
+
+---
+
+# Báo cáo QA & Hiệu năng lịch sử — SCLI `0.1.9`
 
 - **Ngày thực hiện:** 2027-01-01
 - **Binary kiểm thử:** `scli.exe` (`scli 0.1.9`, windows/amd64, build `-trimpath -ldflags "-s -w"` trong sandbox tạm `%TEMP%\scli-stress-019-*`, đã tự dọn sạch `Sandbox cleaned: True`)

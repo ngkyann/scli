@@ -14,7 +14,7 @@ else
   REPOSITORY="https://github.com/ngkyann/scli"
 fi
 
-go mod tidy
+go mod verify
 go test ./...
 
 mkdir -p dist

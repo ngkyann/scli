@@ -42,36 +42,46 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 				assumeYes = true
 				continue
 			}
-		case "--no-log":
+		case "--no-log", "--nl":
 			setNoLog = true
 			continue
-		case "--log":
+		case "--log", "-l":
 			if overwrite {
 				clearNoLog = true
 				continue
 			}
 		}
 		if strings.HasPrefix(arg, "-") {
-			fmt.Fprintf(a.err, "Flag không hợp lệ: %s\n", arg)
-			return 2
+			if len(rest) == 0 || !strings.ContainsAny(arg, " \t") {
+				fmt.Fprintf(a.err, "Flag không hợp lệ: %s\n", arg)
+				return 2
+			}
 		}
 		rest = append(rest, arg)
 	}
 	if setNoLog && clearNoLog {
-		fmt.Fprintln(a.err, "Không thể dùng cả --no-log và --log cùng lúc.")
+		fmt.Fprintln(a.err, "Không thể dùng cả --nl/--no-log và -l/--log cùng lúc.")
 		return 2
 	}
-	if len(rest) != 1 {
+	if len(rest) == 1 && strings.ContainsRune(rest[0], '=') {
+		fmt.Fprintf(a.err, "Cú pháp mới không dùng dấu '='. Ví dụ: scli %s <key> '<command>'\n", name)
+		return 2
+	}
+	if len(rest) != 2 {
 		if overwrite {
-			fmt.Fprintln(a.err, "Cú pháp: scli set [-y|--yes] [--no-log|--log] key=command")
+			fmt.Fprintln(a.err, "Cú pháp: scli set [-y|--yes] [--nl|--no-log|-l|--log] <key> <command>")
 		} else {
-			fmt.Fprintln(a.err, "Cú pháp: scli add [--no-log] key=command")
+			fmt.Fprintln(a.err, "Cú pháp: scli add [--nl|--no-log] <key> <command>")
 		}
 		return 2
 	}
-	key, value, ok := parseAssignment(rest[0])
-	if !ok || strings.TrimSpace(value) == "" {
-		fmt.Fprintln(a.err, "Key và giá trị không được rỗng. Ví dụ: scli add fb='flutter build apk --release'")
+	key, value := strings.TrimSpace(rest[0]), rest[1]
+	if strings.ContainsRune(key, '=') {
+		fmt.Fprintf(a.err, "Cú pháp mới không dùng dấu '='. Ví dụ: scli %s <key> '<command>'\n", name)
+		return 2
+	}
+	if key == "" || strings.TrimSpace(value) == "" {
+		fmt.Fprintln(a.err, "Key và giá trị không được rỗng. Ví dụ: scli add fb 'flutter build apk --release'")
 		return 2
 	}
 	if err := validateKey(key); err != nil {
@@ -93,7 +103,7 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 	}
 	if old, exists := state.items[key]; exists {
 		if !overwrite {
-			fmt.Fprintf(a.err, "Key %q đã tồn tại trong %s. Dùng %q để ghi đè.\n", key, label, formatScopedCmd(sc, "set "+key+"=..."))
+			fmt.Fprintf(a.err, "Key %q đã tồn tại trong %s. Dùng %q để ghi đè.\n", key, label, formatScopedCmd(sc, "set "+key+" <command>"))
 			return 2
 		}
 		if !assumeYes {
@@ -120,7 +130,27 @@ func (a *app) addShortcut(sc scope, args []string, overwrite bool) int {
 		action = "cập nhật"
 	}
 	fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã %s %q trong %s.", action, key, label)))
+	if hasPowerShellSemicolonTrap(value) {
+		fmt.Fprintln(a.err, "Gợi ý (PowerShell 5.1): ';' không dừng khi lệnh trước lỗi. Nên bọc `cmd /c \"cmd1 && cmd2\"`, đặt `$ErrorActionPreference='Stop'` (cho cmdlet), hoặc tách thành script `.ps1` kiểm tra `$LASTEXITCODE` (lưu ý `scli` không nhận `{}` của scriptblock).")
+	}
 	return 0
+}
+
+func hasPowerShellSemicolonTrap(command string) bool {
+	if !strings.ContainsRune(command, ';') {
+		return false
+	}
+	shell, _ := detectShell()
+	if detectShellFamily(shell) != shellPowerShell {
+		return false
+	}
+	lower := strings.ToLower(command)
+	if strings.Contains(lower, "$lastexitcode") ||
+		strings.Contains(lower, "$erroractionpreference") ||
+		strings.Contains(command, "&&") {
+		return false
+	}
+	return true
 }
 
 func (a *app) editShortcut(sc scope, args []string) int {
@@ -133,24 +163,24 @@ func (a *app) editShortcut(sc scope, args []string) int {
 	var rest []string
 	for _, arg := range args {
 		switch arg {
-		case "--no-log":
+		case "--no-log", "--nl":
 			setNoLog = true
-		case "--log":
+		case "--log", "-l":
 			clearNoLog = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				fmt.Fprintf(a.err, "Flag không hợp lệ: %s\nCú pháp: scli edit [--no-log|--log] <key>\n", arg)
+				fmt.Fprintf(a.err, "Flag không hợp lệ: %s\nCú pháp: scli edit [--nl|--no-log|-l|--log] <key>\n", arg)
 				return 2
 			}
 			rest = append(rest, arg)
 		}
 	}
 	if setNoLog && clearNoLog {
-		fmt.Fprintln(a.err, "Không thể dùng cả --no-log và --log cùng lúc.")
+		fmt.Fprintln(a.err, "Không thể dùng cả --nl/--no-log và -l/--log cùng lúc.")
 		return 2
 	}
 	if len(rest) != 1 {
-		fmt.Fprintln(a.err, "Cú pháp: scli edit [--no-log|--log] <key>")
+		fmt.Fprintln(a.err, "Cú pháp: scli edit [--nl|--no-log|-l|--log] <key>")
 		return 2
 	}
 	path, label, code := a.pathFor(sc, sc == scopePrivate)
@@ -210,6 +240,9 @@ func (a *app) editShortcut(sc scope, args []string) int {
 		return 2
 	}
 	fmt.Fprintf(a.out, "%s\n", a.outStyle().green(fmt.Sprintf("Đã cập nhật %q trong %s.", key, label)))
+	if hasPowerShellSemicolonTrap(value) {
+		fmt.Fprintln(a.err, "Gợi ý (PowerShell 5.1): ';' không dừng khi lệnh trước lỗi. Nên bọc `cmd /c \"cmd1 && cmd2\"`, đặt `$ErrorActionPreference='Stop'` (cho cmdlet), hoặc tách thành script `.ps1` kiểm tra `$LASTEXITCODE` (lưu ý `scli` không nhận `{}` của scriptblock).")
+	}
 	return 0
 }
 
@@ -218,11 +251,15 @@ func (a *app) renameShortcut(sc scope, args []string) int {
 		a.printSubcommandHelp("rename")
 		return 0
 	}
-	if len(args) != 3 || args[1] != "=" {
-		fmt.Fprintln(a.err, "Cú pháp: scli rename old = new")
+	if (len(args) == 3 && args[1] == "=") || (len(args) == 1 && strings.ContainsRune(args[0], '=')) {
+		fmt.Fprintln(a.err, "Cú pháp mới không dùng dấu '='. Ví dụ: scli rename <old> <new>")
 		return 2
 	}
-	oldKey, newKey := args[0], args[2]
+	if len(args) != 2 {
+		fmt.Fprintln(a.err, "Cú pháp: scli rename <old> <new>")
+		return 2
+	}
+	oldKey, newKey := args[0], args[1]
 	if err := validateKey(newKey); err != nil {
 		fmt.Fprintln(a.err, err)
 		return 2
@@ -356,22 +393,22 @@ func (a *app) listShortcuts(sc scope, args []string) int {
 			view = true
 		case "-e", "--edit":
 			edit = true
-		case "--json":
+		case "-j", "--json":
 			asJSON = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				fmt.Fprintf(a.err, "Flag không hợp lệ: %s\nCú pháp: scli list [-v|-e] [--json] [từ_khóa]\n", arg)
+				fmt.Fprintf(a.err, "Flag không hợp lệ: %s\nCú pháp: scli list [-v|-e] [-j|--json] [từ_khóa]\n", arg)
 				return 2
 			}
 			if filter != "" {
-				fmt.Fprintln(a.err, "Cú pháp: scli list [-v|-e] [--json] [từ_khóa]")
+				fmt.Fprintln(a.err, "Cú pháp: scli list [-v|-e] [-j|--json] [từ_khóa]")
 				return 2
 			}
 			filter = arg
 		}
 	}
 	if edit && (view || asJSON || filter != "") {
-		fmt.Fprintln(a.err, "Không thể kết hợp -e/--edit với -v, --json hoặc từ khóa lọc.")
+		fmt.Fprintln(a.err, "Không thể kết hợp -e/--edit với -v, -j/--json hoặc từ khóa lọc.")
 		return 2
 	}
 
@@ -524,6 +561,7 @@ type placeholderDetail struct {
 	Default  string `json:"default,omitempty"`
 	Raw      bool   `json:"raw,omitempty"`
 	Secret   bool   `json:"secret,omitempty"`
+	Prompt   bool   `json:"prompt,omitempty"`
 }
 
 func (a *app) whichShortcut(sc scope, args []string) int {
@@ -534,18 +572,18 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 	asJSON := false
 	var rest []string
 	for _, arg := range args {
-		if arg == "--json" {
+		if arg == "-j" || arg == "--json" {
 			asJSON = true
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
-			fmt.Fprintf(a.err, "Flag không hợp lệ: %s\nCú pháp: scli which [--json] <key>\n", arg)
+			fmt.Fprintf(a.err, "Flag không hợp lệ: %s\nCú pháp: scli which|wi [-j|--json] <key>\n", arg)
 			return 2
 		}
 		rest = append(rest, arg)
 	}
 	if len(rest) != 1 {
-		fmt.Fprintln(a.err, "Cú pháp: scli which [--json] <key>")
+		fmt.Fprintln(a.err, "Cú pháp: scli which|wi [-j|--json] <key>")
 		return 2
 	}
 	key := rest[0]
@@ -568,6 +606,7 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 			Default:  defaultVal,
 			Raw:      p.raw,
 			Secret:   p.secret,
+			Prompt:   p.prompt,
 		})
 	}
 
@@ -591,7 +630,7 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 	fmt.Fprintf(a.out, "%s %s (%s)\n", st.bold("Scope:"), st.cyan(res.Scope), res.Path)
 	fmt.Fprintf(a.out, "%s %s\n", st.bold("Lệnh:"), res.Command)
 	if res.NoLog {
-		fmt.Fprintf(a.out, "%s %s\n", st.bold("Logging:"), st.yellow("tắt (--no-log)"))
+		fmt.Fprintf(a.out, "%s %s\n", st.bold("Logging:"), st.yellow("tắt (--nl/--no-log)"))
 	}
 	if res.OverridesPublic {
 		fmt.Fprintf(a.out, "%s %s\n", st.yellow("Override public:"), res.ShadowedCommand)
@@ -611,8 +650,10 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 			}
 			if p.Required {
 				tags = append(tags, "bắt buộc")
+			} else if p.Prompt {
+				tags = append(tags, "mặc định, có hỏi")
 			} else {
-				tags = append(tags, "mặc định")
+				tags = append(tags, "mặc định tự động")
 			}
 			tagText := "(" + strings.Join(tags, ", ") + ")"
 			if p.Secret {
@@ -622,7 +663,7 @@ func (a *app) whichShortcut(sc scope, args []string) int {
 			} else {
 				tagText = st.dim(tagText)
 			}
-			fmt.Fprintf(a.out, "  %s %s\n", formatPlaceholderDisplay(placeholder{name: p.Name, def: p.Default, hasDef: !p.Required, raw: p.Raw, secret: p.Secret}), tagText)
+			fmt.Fprintf(a.out, "  %s %s\n", formatPlaceholderDisplay(placeholder{name: p.Name, def: p.Default, hasDef: !p.Required, raw: p.Raw, secret: p.Secret, prompt: p.Prompt}), tagText)
 		}
 	}
 	return 0
@@ -688,7 +729,7 @@ func (a *app) showLog(sc scope, args []string) int {
 			action, export = "export", true
 		case "-o", "--output":
 			if exportPathSet {
-				fmt.Fprintln(a.err, "Chỉ được chỉ định một đường dẫn export (-o hoặc PATH=).")
+				fmt.Fprintln(a.err, "Chỉ được chỉ định một đường dẫn export (-o/--output).")
 				return 2
 			}
 			if i+1 >= len(args) {
@@ -702,13 +743,13 @@ func (a *app) showLog(sc scope, args []string) int {
 			exportPath = args[i+1]
 			exportPathSet = true
 			i++
-		case "--json":
+		case "-j", "--json":
 			if action == "clear" || action == "export" {
-				fmt.Fprintln(a.err, "Không thể kết hợp --json với -c hoặc -e.")
+				fmt.Fprintln(a.err, "Không thể kết hợp -j/--json với -c hoặc -e.")
 				return 2
 			}
 			asJSON = true
-		case "-n", "--lines", "--n":
+		case "-n", "--lines":
 			if action == "clear" || action == "export" || limit >= 0 {
 				fmt.Fprintln(a.err, "Chỉ được dùng một -n/--lines cho lệnh log.")
 				return 2
@@ -726,25 +767,15 @@ func (a *app) showLog(sc scope, args []string) int {
 			i++
 		default:
 			if strings.HasPrefix(args[i], "PATH=") {
-				if exportPathSet {
-					fmt.Fprintln(a.err, "Chỉ được chỉ định một đường dẫn export (-o hoặc PATH=).")
-					return 2
-				}
-				val := strings.TrimPrefix(args[i], "PATH=")
-				if strings.TrimSpace(val) == "" {
-					fmt.Fprintln(a.err, "Đường dẫn export sau PATH= không được rỗng.")
-					return 2
-				}
-				exportPath = val
-				exportPathSet = true
-			} else {
-				fmt.Fprintf(a.err, "Tham số log không hợp lệ: %s\n", args[i])
+				fmt.Fprintln(a.err, "Cú pháp mới không dùng PATH=. Dùng: scli log -e -o <file>")
 				return 2
 			}
+			fmt.Fprintf(a.err, "Tham số log không hợp lệ: %s\n", args[i])
+			return 2
 		}
 	}
 	if exportPathSet && !export {
-		fmt.Fprintln(a.err, "Flag -o/--output hoặc PATH= chỉ dùng cùng -e/--export.")
+		fmt.Fprintln(a.err, "Flag -o/--output chỉ dùng cùng -e/--export.")
 		return 2
 	}
 	if sc == scopeDefault {

@@ -189,11 +189,13 @@ func (a *app) saveDict(path string, items map[string]string) error {
 		return err
 	}
 	noLog := map[string]bool{}
+	var prevItems map[string]string
 	if hasExisting {
 		prev, err := decodeDictBytes(existing)
 		if err != nil {
 			return err
 		}
+		prevItems = prev.items
 		for k, v := range prev.noLog {
 			if v {
 				if _, exists := items[k]; exists {
@@ -202,14 +204,14 @@ func (a *app) saveDict(path string, items map[string]string) error {
 			}
 		}
 	}
-	return a.saveDictStateWithExisting(path, dictData{items: items, noLog: noLog}, existing, hasExisting)
+	return a.saveDictStateWithExisting(path, dictData{items: items, noLog: noLog}, existing, hasExisting, prevItems)
 }
 
 func (a *app) saveDictState(path string, state dictData) error {
-	return a.saveDictStateWithExisting(path, state, nil, false)
+	return a.saveDictStateWithExisting(path, state, nil, false, nil)
 }
 
-func (a *app) saveDictStateWithExisting(path string, state dictData, existing []byte, hasExisting bool) error {
+func (a *app) saveDictStateWithExisting(path string, state dictData, existing []byte, hasExisting bool, oldItems map[string]string) error {
 	dir := filepath.Dir(path)
 	isPrivate := isPrivateDictPath(path)
 	dirMode := os.FileMode(0o755)
@@ -246,7 +248,7 @@ func (a *app) saveDictStateWithExisting(path string, state dictData, existing []
 	}
 	cleanState := dictData{items: state.items, noLog: cleanNoLog}
 
-	encoded, err := encodeDictPreservingComments(existing, cleanState)
+	encoded, err := encodeDictPreservingCommentsWithOld(existing, cleanState, oldItems)
 	if err != nil {
 		return err
 	}
@@ -486,6 +488,10 @@ func hasMultilineTripleQuoteCode(normalized string) bool {
 }
 
 func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, error) {
+	return encodeDictPreservingCommentsWithOld(existing, state, nil)
+}
+
+func encodeDictPreservingCommentsWithOld(existing []byte, state dictData, oldItems map[string]string) ([]byte, error) {
 	items := state.items
 	if len(existing) == 0 {
 		return encodeDictFull(state)
@@ -511,17 +517,19 @@ func encodeDictPreservingComments(existing []byte, state dictData) ([]byte, erro
 	}
 	lines = stripNoLogTableLines(lines)
 
-	oldRaw := map[string]any{}
-	if _, err := toml.Decode(normalized, &oldRaw); err != nil {
-		return encodeDictFull(state)
-	}
-	oldItems := map[string]string{}
-	for k, v := range oldRaw {
-		if k == "_no_log" {
-			continue
+	if oldItems == nil {
+		oldRaw := map[string]any{}
+		if _, err := toml.Decode(normalized, &oldRaw); err != nil {
+			return encodeDictFull(state)
 		}
-		if s, ok := v.(string); ok {
-			oldItems[k] = s
+		oldItems = map[string]string{}
+		for k, v := range oldRaw {
+			if k == "_no_log" {
+				continue
+			}
+			if s, ok := v.(string); ok {
+				oldItems[k] = s
+			}
 		}
 	}
 
@@ -686,9 +694,11 @@ var systemCommands = map[string]bool{
 	"scp": true, "tar": true, "zip": true, "unzip": true, "chmod": true,
 	"sudo": true, "make": true, "cmake": true, "code": true,
 	"scli":    true,
-	"version": true, "update": true, "uninstall": true, "install": true, "init": true, "add": true,
-	"edit": true, "remove": true, "rm": true,
-	"list": true, "log": true, "doctor": true, "completion": true, "tutorial": true,
+	"version": true, "update": true, "up": true, "uninstall": true, "un": true,
+	"install": true, "in": true, "init": true, "add": true,
+	"edit": true, "remove": true, "rm": true, "rn": true,
+	"list": true, "wi": true, "log": true, "doctor": true, "dt": true,
+	"completion": true, "cp": true, "tutorial": true, "tt": true,
 }
 
 func isSystemCommand(key string) bool {

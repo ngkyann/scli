@@ -47,9 +47,9 @@ wix eula accept wix7
 Chỉ cần cập nhật file **`Version`** và push lên nhánh `main`:
 
 ```sh
-echo 0.1.10 > Version
+echo 0.2.1 > Version
 git add Version
-git commit -m "chore: release 0.1.10"
+git commit -m "chore: release 0.2.1"
 git push origin main
 ```
 

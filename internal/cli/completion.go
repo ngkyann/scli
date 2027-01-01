@@ -39,11 +39,11 @@ func (a *app) hiddenComplete(args []string) int {
 			sc = scopePrivate
 			continue
 		}
-		if arg == "-g" || arg == "--public" || arg == "--global" {
+		if arg == "-g" || arg == "--public" {
 			sc = scopePublic
 			continue
 		}
-		if arg == "--no-color" {
+		if arg == "--no-color" || arg == "--nc" {
 			continue
 		}
 		filtered = append(filtered, arg)
@@ -63,7 +63,7 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 			prefix = words[0]
 		}
 		all := append([]string{}, builtinCommands()...)
-		all = append(all, "-g", "--public", "-p", "--private", "--no-color", "-h", "--help", "-V", "--version")
+		all = append(all, "-g", "--public", "-p", "--private", "--nc", "--no-color", "-h", "--help", "-V", "--version")
 		all = append(all, a.collectShortcutKeys(sc)...)
 		return filterPrefixUnique(all, prefix)
 	}
@@ -71,129 +71,125 @@ func (a *app) completionCandidates(sc scope, words []string) []string {
 	cmd := words[0]
 	prefix := words[len(words)-1]
 	switch cmd {
-	case "remove", "which":
+	case "remove", "rm", "which", "wi":
 		if len(words) > 2 {
-			if cmd == "which" {
-				return filterPrefixUnique([]string{"--json", "-h", "--help"}, prefix)
+			if cmd == "which" || cmd == "wi" {
+				return filterPrefixUnique([]string{"-j", "--json", "-h", "--help"}, prefix)
 			}
 			return filterPrefixUnique([]string{"-h", "--help"}, prefix)
 		}
 		cands := a.collectShortcutKeys(sc)
-		if cmd == "which" {
-			cands = append(cands, "--json")
+		if cmd == "which" || cmd == "wi" {
+			cands = append(cands, "-j", "--json")
 		}
 		return filterPrefixUnique(cands, prefix)
-	case "rename":
+	case "rename", "rn":
 		if len(words) == 2 {
 			return filterPrefixUnique(a.collectShortcutKeys(sc), prefix)
-		}
-		if len(words) == 3 {
-			return filterPrefixUnique([]string{"="}, prefix)
 		}
 		return nil
 	case "edit":
 		cands := a.collectShortcutKeys(sc)
-		cands = append(cands, "--no-log", "--log", "-h", "--help")
+		cands = append(cands, "--nl", "--no-log", "-l", "--log", "-h", "--help")
 		return filterPrefixUnique(cands, prefix)
 	case "list":
-		return filterPrefixUnique([]string{"-v", "--view", "-e", "--edit", "--json", "-h", "--help"}, prefix)
+		return filterPrefixUnique([]string{"-v", "--view", "-e", "--edit", "-j", "--json", "-h", "--help"}, prefix)
 	case "log":
-		return filterPrefixUnique([]string{"-n", "--lines", "-c", "--clear", "-e", "--export", "-o", "--output", "--json", "-h", "--help"}, prefix)
-	case "update":
-		return filterPrefixUnique([]string{"--check", "-h", "--help"}, prefix)
+		return filterPrefixUnique([]string{"-n", "--lines", "-c", "--clear", "-e", "--export", "-o", "--output", "-j", "--json", "-h", "--help"}, prefix)
+	case "update", "up":
+		return filterPrefixUnique([]string{"-c", "--check", "-h", "--help"}, prefix)
 	case "set":
-		return filterPrefixUnique([]string{"-y", "--yes", "--no-log", "--log", "-h", "--help"}, prefix)
-	case "uninstall":
+		return filterPrefixUnique([]string{"-y", "--yes", "--nl", "--no-log", "-l", "--log", "-h", "--help"}, prefix)
+	case "uninstall", "un":
 		return filterPrefixUnique([]string{"-y", "--yes", "-a", "--all", "-h", "--help"}, prefix)
-	case "doctor":
-		return filterPrefixUnique([]string{"--json", "-h", "--help"}, prefix)
+	case "doctor", "dt":
+		return filterPrefixUnique([]string{"-j", "--json", "-f", "--fix", "-s", "--strict", "-h", "--help"}, prefix)
 	case "add":
-		return filterPrefixUnique([]string{"--no-log", "-h", "--help"}, prefix)
-	case "init", "install":
+		return filterPrefixUnique([]string{"--nl", "--no-log", "-h", "--help"}, prefix)
+	case "init", "install", "in":
 		return filterPrefixUnique([]string{"-h", "--help"}, prefix)
-	case "completion":
+	case "completion", "cp":
 		return filterPrefixUnique([]string{"bash", "zsh", "fish", "powershell", "pwsh", "-h", "--help"}, prefix)
-	case "tutorial":
-		return filterPrefixUnique([]string{"--basic", "--advance", "--all", "-a", "--auto", "-i", "--interactive", "--exit", "-h", "--help"}, prefix)
+	case "tutorial", "tt":
+		return filterPrefixUnique([]string{"-b", "--basic", "--ad", "--advance", "-a", "--all", "--au", "--auto", "-i", "--interactive", "-x", "--exit", "-h", "--help"}, prefix)
 	case "help":
 		return filterPrefixUnique(builtinCommands(), prefix)
 	default:
-		// Completing flags, placeholder assignments, or @key/REF(key) references for a shortcut.
-		if idx := strings.IndexByte(prefix, '='); idx > 0 {
-			namePart := prefix[:idx+1]
-			valPart := prefix[idx+1:]
-			if strings.HasPrefix(valPart, "@") {
-				var refs []string
-				for _, k := range a.collectShortcutKeys(sc) {
-					refs = append(refs, namePart+"@"+k)
-				}
-				return filterPrefixUnique(refs, prefix)
+		// Load visible shortcuts once per Tab completion request.
+		merged := a.loadVisibleShortcuts(sc)
+		keys := sortedValidKeys(merged)
+
+		// Completing flags, placeholder names, or @key/REF(key) references for a shortcut.
+		if strings.HasPrefix(prefix, "@") {
+			refs := make([]string, 0, len(keys))
+			for _, k := range keys {
+				refs = append(refs, "@"+k)
 			}
-			if strings.HasPrefix(valPart, "REF(") {
-				var refs []string
-				for _, k := range a.collectShortcutKeys(sc) {
-					refs = append(refs, namePart+"REF("+k+")")
-				}
-				return filterPrefixUnique(refs, prefix)
-			}
+			return filterPrefixUnique(refs, prefix)
 		}
-		cands := []string{"-s", "--show", "-t", "--test", "--skip", "--no-log", "-h", "--help"}
-		if command, ok := a.lookupShortcutBestEffort(sc, cmd); ok {
+		if strings.HasPrefix(prefix, "REF(") {
+			refs := make([]string, 0, len(keys))
+			for _, k := range keys {
+				refs = append(refs, "REF("+k+")")
+			}
+			return filterPrefixUnique(refs, prefix)
+		}
+		cands := []string{"-s", "--show", "-t", "--test", "--nl", "--no-log", "-h", "--help"}
+		if command, ok := merged[cmd]; ok {
 			ps, _ := parsePlaceholders(command)
+			if len(words) >= 3 {
+				prev := words[len(words)-2]
+				for _, p := range ps {
+					if p.name == prev {
+						for _, k := range keys {
+							cands = append(cands, "@"+k, "REF("+k+")")
+						}
+						return filterPrefixUnique(cands, prefix)
+					}
+				}
+			}
 			for _, p := range ps {
-				cands = append(cands, p.name+"=")
+				cands = append(cands, p.name)
 			}
 		}
 		return filterPrefixUnique(cands, prefix)
 	}
 }
 
-func (a *app) lookupShortcutBestEffort(sc scope, key string) (string, bool) {
+func (a *app) loadVisibleShortcuts(sc scope) map[string]string {
+	merged := map[string]string{}
+	if sc != scopePrivate {
+		if items, err := a.loadDict(a.publicPath()); err == nil {
+			for k, v := range items {
+				merged[k] = v
+			}
+		}
+	}
 	if sc != scopePublic {
 		if privPath, ok := a.privatePath(); ok {
 			if items, err := a.loadDict(privPath); err == nil {
-				if val, exists := items[key]; exists {
-					return val, true
+				for k, v := range items {
+					merged[k] = v
 				}
 			}
 		}
 	}
-	if sc != scopePrivate {
-		if items, err := a.loadDict(a.publicPath()); err == nil {
-			if val, exists := items[key]; exists {
-				return val, true
-			}
-		}
-	}
-	return "", false
+	return merged
 }
 
-func (a *app) collectShortcutKeys(sc scope) []string {
-	seen := map[string]bool{}
-	if sc != scopePublic {
-		if privPath, ok := a.privatePath(); ok {
-			if items, err := a.loadDict(privPath); err == nil {
-				for k := range items {
-					seen[k] = true
-				}
-			}
-		}
-	}
-	if sc != scopePrivate {
-		if items, err := a.loadDict(a.publicPath()); err == nil {
-			for k := range items {
-				seen[k] = true
-			}
-		}
-	}
-	keys := make([]string, 0, len(seen))
-	for k := range seen {
+func sortedValidKeys(items map[string]string) []string {
+	keys := make([]string, 0, len(items))
+	for k := range items {
 		if keyRE.MatchString(k) {
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func (a *app) collectShortcutKeys(sc scope) []string {
+	return sortedValidKeys(a.loadVisibleShortcuts(sc))
 }
 
 func filterPrefixUnique(items []string, prefix string) []string {

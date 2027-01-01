@@ -30,6 +30,32 @@
    - Cô lập `FuzzExpandDetailed` bằng `t.TempDir()` và chặn `lookupRefTarget` đọc thư mục thật khi `exe`/`cwd` rỗng; `saveDict` chỉ đọc file 1 lần (`decodeDictBytes`); `completion` gợi ý `msg=@key` và `msg=REF(key)`.
    - **Vá lỗi tokenizer PowerShell 5.1 trong `$(...)` lồng nhau (`runner.go`):** stress test phát hiện `Write-Output "$(Write-Output "`"; Write-Output PWNED; `"")"` bị PowerShell 5.1 hiểu sai `` `" `` và thực thi `PWNED`; đã thêm `placeholderQuoteContextState` / `escapePowerShellDoubleContentInSubexpr` thay `"` và nháy kép cong Unicode bằng `$([char]N)` khi `inSubexpr == true`.
    - **Kết quả stress & đa luồng (`0.1.9`, sandbox tạm):** `go vet` + `go test -count=1 ./...` pass (`6.370s`); bộ E2E **131/131 PASS** (gồm `24× CMD` `437.8ms`, `24× Mixed CMD+PS` `915.1ms`, `48× log rotation storm` `333.1ms` 0 lỗi/0 hỏng JSON; Git Bash bị sandbox chặn MSYS2 `0xC0000022`).
+   - **Cải tiến từ phản hồi thực tế AI agent (`TestAlphaAgentFeedbackFixes`):** thêm placeholder optional `{?name=default}` (tự dùng mặc định không cần `--skip`, bắt buộc `=default`, trường `optional` trong `which --json`); gợi ý vị trí khi đặt nhầm cờ (`scli --skip push`, `scli push -p`); in gợi ý PowerShell 5.1 `;` trên `stderr` khi `add`/`set` và trong `tutorial`; cập nhật [AGENT_BENCHMARK.md](file:///d:/Github/scli/docs/AGENT_BENCHMARK.md) lên **`0.1.9`** theo số đo thực tế.
+9. **Chuẩn hóa cú pháp CLI (bỏ `=`, gọn alias, đảo mặc định `{branch=main}` / `{?branch=main}`):**
+   - Bỏ dấu `=` ở toàn bộ lệnh CLI (`add <key> <cmd>`, `set <key> <cmd>`, `rename <old> <new>`, `<key> <param> <value>`, `log -e -o <file>`); giữ `=` duy nhất trong cú pháp mặc định `{name=def}` và nội dung TOML. Các lệnh dùng `=` kiểu cũ trả mã `2` kèm gợi ý chuyển đổi; cặp `<param> <value>` nhận được giá trị bắt đầu bằng `-`.
+   - Ưu tiên tiền tố kí hiệu ghép được (`?`, `!`, `*`, `@`); word prefix (`raw:`, `secret:`, `ref:`) chỉ hỗ trợ chế độ đơn (đã bỏ `raw:secret:` / `secret:raw:`).
+   - Gọn alias (tối đa 2 alias phụ): bỏ `--global`, `--n`, `--advanced`, `--no-pause`, `PATH=`.
+   - Đảo ngữ nghĩa default: `{branch=main}` tự dùng `main` không cần hỏi/`--skip`; `{?branch=main}` hỏi xác nhận với `[default: main]` trừ khi truyền `--skip`; `which --json` dùng trường `prompt` thay `optional`.
+   - *(Lưu ý khi phát hành: đây là breaking change cú pháp, nên cân nhắc nâng phiên bản lên `0.2.0` trước khi tag release.)*
+10. **Cập nhật đánh giá hiệu năng & break-even thực tế từ agent khác (`Alpha`, Windows PowerShell 5.1):** bổ sung mục 5 vào [AGENT_BENCHMARK.md](file:///d:/Github/scli/docs/AGENT_BENCHMARK.md) (`scli version` `18.7 ms`, `git status -s` `55.5 ms` → `254.1 ms` do `powershell.exe` cold-start `174.1 ms`; `list --json` 21 shortcuts = `4,409 chars` / `~1,102 tok`; mẹo `NO_COLOR=1`; ngưỡng khuyến nghị `≥ 60 chars` hoặc đa bước; ghi nhận hướng tối ưu `exec.Command` trực tiếp cho lệnh đơn giản). Đồng bộ vào [README.md](file:///d:/Github/scli/README.md), [CONFIGURATION.md](file:///d:/Github/scli/docs/CONFIGURATION.md), [README_FOR_AI.json](file:///d:/Github/scli/README_FOR_AI.json) và plugin AI `scli`.
+
+---
+
+## 0.3. Bản phát hành `0.2.0` — Alias lệnh/flag ngắn, `SEC()` & bỏ `--skip` (2027-01-01)
+
+1. **Nâng phiên bản lên `0.2.0`:** đồng bộ [Version](file:///d:/Github/scli/Version), [internal/cli/app.go](file:///d:/Github/scli/internal/cli/app.go), [README_FOR_AI.json](file:///d:/Github/scli/README_FOR_AI.json), [release.yml](file:///d:/Github/scli/.github/workflows/release.yml), [build-msi.ps1](file:///d:/Github/scli/installer/build-msi.ps1), [generate-manifest.ps1](file:///d:/Github/scli/winget/generate-manifest.ps1), [DEVELOPMENT.md](file:///d:/Github/scli/docs/DEVELOPMENT.md) (ví dụ tiếp theo `0.2.1`) và plugin `scli`.
+2. **Bổ sung alias lệnh ngắn (giữ song song từ đầy đủ):** `ver` (`version`), `rn` (`rename`), `rm` (`remove`), `wi` (`which`), `dt` (`doctor`), `cp` (`completion`), `tt` (`tutorial`), `in` (`install`), `up` (`update`), `un` (`uninstall`); chặn toàn bộ trong `systemCommands`.
+3. **Bổ sung flag ngắn:** `-j` (`--json`), `-c` (`--check` cho `update`/`up`), `--nl` (`--no-log`), `--nc` (`--no-color`), `-l` (`--log`), `-b`/`--ad`/`--au`/`-x` cho `tutorial`/`tt`.
+4. **Đổi tên hàm `SECRET()` → `SEC()`:** cập nhật `normalizeInputDetailed`, `maskSecretLiterals`, `maskCommandSecrets`, toàn bộ test, fuzz và tài liệu.
+5. **Loại bỏ `--skip`:** với `{branch=main}` mặc định tự động áp dụng; với `{?branch=main}` người dùng chỉ cần nhấn Enter để dùng giá trị mặc định.
+6. **Nâng cấp `scli doctor` (`dt`) thành trình chẩn đoán sâu:** bổ sung trường `hint?` & `fixed?` (tương thích ngược `--json`), cờ `-f`/`--fix` (tự sửa an toàn: quyền `.scli`/`private.toml`/`log.txt` trên Unix, lock cũ > 5s, sandbox tutorial rác, key `[_no_log]` mồ côi) và `-s`/`--strict` (trả mã `1` nếu có cảnh báo). Kiểm tra từng shortcut về lệnh rỗng, placeholder sai, tham chiếu `{@key}` thiếu (kèm gợi ý key gần giống) hoặc vòng lặp/vượt độ sâu, `SECRET(...)` cũ, nghi lộ token/secret ghi cứng (không in giá trị secret), bẫy `;` PowerShell 5.1 và biến môi trường `SCLI_LOG_MAX_*`.
+7. **Sửa toàn bộ phát hiện sau đợt rà soát `0.2.0` (`TestFullAuditFixesAndDirectExecFastPath`):**
+   - Cập nhật [public.toml](file:///d:/Github/scli/public.toml) sang cú pháp `0.2.0` không `=` (LF + newline cuối) và chuyển [installer/scli.wxs](file:///d:/Github/scli/installer/scli.wxs) về LF.
+   - Chặn flag đơn lẻ sai vị trí sau `<key>` trong `add`/`set` (vd `add foo --badflag`, vẫn cho phép chuỗi đa từ bắt đầu bằng `-` như `--ip {p=1180}`); gợi ý migration không dùng `=` khi `key` chứa `=`; bổ sung cảnh báo bẫy `;` PowerShell 5.1 cho `edit`.
+   - `doctor.go` không còn bỏ qua `SECRET(...)` cũ trong `hasSuspectedPlaintextSecret`.
+   - Giảm parse TOML lặp trong `saveDict` (`encodeDictPreservingCommentsWithOld`) và gộp 1 lần đọc dict trong `completion.go` (`loadVisibleShortcuts`).
+   - Đổi `go mod tidy` → `go mod verify` trong cả 4 script build (`scripts/build.*`).
+   - Thêm fast-path `resolveDirectExec` / `splitDirectExecArgs` (`runner.go`, tắt bằng `SCLI_NO_DIRECT_EXEC=1`): gọi thẳng binary cho lệnh đơn không metachar/builtin/escape nháy; đo thực tế 5 lần trên Windows PowerShell 5.1: `raw git status -s` **`45.6 ms`**, `scli direct exec` **`75.0 ms`** vs `scli via pwsh5.1` **`248.9 ms`** (nhanh hơn **~3.3×**).
 
 ---
 

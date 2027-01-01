@@ -16,7 +16,7 @@ if (-not $Version) {
 }
 $Version = $Version.Trim().TrimStart([char]0xFEFF) -replace '^v', ''
 if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
-    throw "Invalid MSI version '$Version'. Expected numeric semantic version such as 0.1.9 (no leading zeros)."
+    throw "Invalid MSI version '$Version'. Expected numeric semantic version such as 0.2.0 (no leading zeros)."
 }
 $vMaj = 0; $vMin = 0; $vPat = 0
 if (-not [int]::TryParse($Matches[1], [ref]$vMaj) -or

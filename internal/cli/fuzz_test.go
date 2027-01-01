@@ -14,7 +14,7 @@ func FuzzParsePlaceholders(f *testing.F) {
 		"",
 		"echo hello",
 		`git commit -m "{msg}" && git push origin {branch=main}`,
-		`echo {!raw} {*secret} {raw:a} {secret:b} {!*c=def} ${HOME}`,
+		`echo {!raw} {*secret} {raw:a} {secret:b} {!*c=def} {?opt=ok} ${HOME}`,
 		`echo {{{bad}}} {=val} {123=x}`,
 	}
 	for _, s := range seeds {
@@ -43,6 +43,9 @@ func FuzzValidatePlaceholders(f *testing.F) {
 		"echo {bad name}",
 		"echo ${HOME} {user=dev}",
 		"echo {!*token=secret123}",
+		"echo {?branch=main}",
+		"echo {?branch}",
+		"echo {raw:secret:tok}",
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -58,7 +61,7 @@ func FuzzExpandDetailed(f *testing.F) {
 	f.Add(`echo {msg}`, `hi & calc %OS% !OS! "q"`, "cmd.exe")
 	f.Add(`echo {msg}`, `a\b'c`, "fish")
 	f.Add(`echo {msg}`, `it's '#raw'#`, "nu")
-	f.Add(`echo {*tok}`, "SECRET(my-secret)", "bash")
+	f.Add(`echo {*tok}`, "SEC(my-secret)", "bash")
 	f.Fuzz(func(t *testing.T, tpl, val, shell string) {
 		tmp := t.TempDir()
 		a := &app{
@@ -73,20 +76,20 @@ func FuzzExpandDetailed(f *testing.F) {
 		}
 		ps, _ := parsePlaceholders(tpl)
 		if len(ps) == 0 {
-			_, _, _ = a.expandDetailed(tpl, nil, true, shell)
+			_, _, _ = a.expandDetailed(tpl, nil, shell)
 			return
 		}
 		provided := map[string]string{}
 		for _, p := range ps {
 			provided[p.name] = val
 		}
-		execCmd, logCmd, err := a.expandDetailed(tpl, provided, true, shell)
+		execCmd, logCmd, err := a.expandDetailed(tpl, provided, shell)
 		if err == nil {
-			// Verify no secret value leaks verbatim when explicitly marked SECRET(...).
-			if strings.HasPrefix(strings.TrimSpace(val), "SECRET(") && strings.HasSuffix(strings.TrimSpace(val), ")") {
-				inner := strings.TrimSpace(val)[7 : len(strings.TrimSpace(val))-1]
+			// Verify no secret value leaks verbatim when explicitly marked SEC(...).
+			if strings.HasPrefix(strings.TrimSpace(val), "SEC(") && strings.HasSuffix(strings.TrimSpace(val), ")") {
+				inner := strings.TrimSpace(val)[4 : len(strings.TrimSpace(val))-1]
 				if len(inner) >= 6 && strings.Contains(logCmd, inner) {
-					t.Fatalf("SECRET value leaked in logCmd: %q (exec=%q)", logCmd, execCmd)
+					t.Fatalf("SEC value leaked in logCmd: %q (exec=%q)", logCmd, execCmd)
 				}
 			}
 		}

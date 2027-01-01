@@ -1,6 +1,7 @@
 # Public shortcuts
-# Thêm nhanh:   scli add key='command'
-# Ghi đè:       scli set key='command'
+# Thêm nhanh:   scli add <key> '<command>'
+# Ghi đè:       scli set <key> '<command>'
+# Đổi tên/xóa:  scli rn <old> <new>  |  scli rm <key>
 # Xem tất cả:   scli list -v
 # Sửa file:     scli list -e
 
@@ -11,5 +12,6 @@ check = 'go test ./...'
 # --- Examples ---
 # fb = 'flutter build apk --release && flutter build windows --release && flutter build web --release'
 # gc = 'git add -A && git commit -m "{msg}"'          # {msg}: commit message (bắt buộc)
-# gp = 'git push origin {branch=main}'                # {branch}: branch (mặc định: main)
-# port = '--ip {p=1180}'                              # {p}: IP (mặc định: 1180)
+# gp = 'git push origin {branch=main}'                # {branch}: mặc định tự động là main
+# deploy = 'git push origin {?branch=main}'           # {?branch}: hỏi xác nhận (Enter = main)
+# port = '--ip {p=1180}'                              # {p}: IP (mặc định tự động: 1180)

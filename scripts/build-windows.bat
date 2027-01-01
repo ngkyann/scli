@@ -16,7 +16,7 @@ echo %REPOSITORY% | findstr /b /i "http:// https://" >nul || set "REPOSITORY=htt
 
 set CGO_ENABLED=0
 echo Resolving Go dependencies...
-go mod tidy
+go mod verify
 if errorlevel 1 exit /b %errorlevel%
 
 echo Running tests...

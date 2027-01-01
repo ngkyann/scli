@@ -27,8 +27,8 @@ $Repository = $Repository.Trim() -replace '/+$', '' -replace '\.git$', ''
 $env:CGO_ENABLED = '0'
 
 Write-Host 'Resolving Go dependencies...'
-go mod tidy
-if ($LASTEXITCODE -ne 0) { throw "go mod tidy failed: $LASTEXITCODE" }
+go mod verify
+if ($LASTEXITCODE -ne 0) { throw "go mod verify failed: $LASTEXITCODE" }
 
 Write-Host 'Running tests...'
 go test ./...

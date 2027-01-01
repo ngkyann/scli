@@ -53,11 +53,11 @@ func (a *app) tutorial(args []string) int {
 
 	for _, arg := range args {
 		switch arg {
-		case "--basic":
+		case "--basic", "-b":
 			if !setTrack(trackBasic) {
 				return 2
 			}
-		case "--advance", "--advanced":
+		case "--advance", "--ad":
 			if !setTrack(trackAdvance) {
 				return 2
 			}
@@ -65,14 +65,14 @@ func (a *app) tutorial(args []string) int {
 			if !setTrack(trackAll) {
 				return 2
 			}
-		case "--auto", "--no-pause":
+		case "--auto", "--au":
 			autoMode = true
 		case "-i", "--interactive":
 			forceInteractive = true
-		case "--exit":
+		case "--exit", "-x":
 			exitOnly = true
 		default:
-			fmt.Fprintf(a.err, "Tham số tutorial không hợp lệ: %s\nCú pháp: scli tutorial [--basic|--advance|--all|-a|--exit] [--auto]\n", arg)
+			fmt.Fprintf(a.err, "Tham số tutorial không hợp lệ: %s\nCú pháp: scli tutorial|tt [-b|--basic|--ad|--advance|-a|--all|-x|--exit] [--au|--auto]\n", arg)
 			return 2
 		}
 	}
@@ -335,7 +335,7 @@ func (a *app) promptTutorialStep(sandbox *app) tutorialAction {
 			return tutorialRun
 		}
 		switch strings.ToLower(trimmed) {
-		case "q", "quit", "exit", "--exit", "tutorial --exit", "scli tutorial --exit":
+		case "q", "quit", "exit", "-x", "--exit", "tutorial --exit", "tt -x", "scli tutorial --exit", "scli tt -x":
 			return tutorialQuit
 		case "s", "skip":
 			return tutorialSkip
@@ -363,7 +363,7 @@ func (a *app) runTutorialInteractiveLine(sandbox *app, line string) bool {
 	cmdIdx := -1
 	for i := 0; i < len(tokens); i++ {
 		switch tokens[i] {
-		case "-g", "--public", "--global", "-p", "--private", "--no-color":
+		case "-g", "--public", "-p", "--private", "--nc", "--no-color":
 			continue
 		default:
 			cmdIdx = i
@@ -372,12 +372,12 @@ func (a *app) runTutorialInteractiveLine(sandbox *app, line string) bool {
 	}
 	if cmdIdx >= 0 {
 		switch strings.ToLower(tokens[cmdIdx]) {
-		case "install", "uninstall", "update":
+		case "install", "in", "uninstall", "un", "update", "up":
 			fmt.Fprintf(a.out, "  [Sandbox] Lệnh %q được chặn trong tutorial để không thay đổi binary hay PATH thật của máy.\n", tokens[cmdIdx])
 			return false
-		case "tutorial":
+		case "tutorial", "tt":
 			for _, tok := range tokens[cmdIdx+1:] {
-				if tok == "--exit" {
+				if tok == "--exit" || tok == "-x" {
 					return true
 				}
 			}
@@ -392,7 +392,7 @@ func (a *app) runTutorialInteractiveLine(sandbox *app, line string) bool {
 			}
 		case "log":
 			for _, tok := range tokens[cmdIdx+1:] {
-				if tok == "-e" || tok == "--export" || tok == "-o" || tok == "--output" || strings.HasPrefix(tok, "PATH=") {
+				if tok == "-e" || tok == "--export" || tok == "-o" || tok == "--output" {
 					fmt.Fprintln(a.out, "  [Sandbox] Lệnh `log -e/--export` bị chặn trong tutorial để tránh ghi file ra ngoài thư mục tạm.")
 					return false
 				}
@@ -410,10 +410,10 @@ func (a *app) printTutorialSummary(track tutorialTrack) {
 	st := a.outStyle()
 	fmt.Fprintf(a.out, "\n%s\n", st.bold("Tóm tắt nhanh:"))
 	if track != trackAdvance {
-		fmt.Fprintln(a.out, "  Cơ bản:   add, set -y, edit, rename old = new, remove, list -v, which, log, -s/-t/--skip")
+		fmt.Fprintln(a.out, "  Cơ bản:   add, set -y, edit, rename|rn <old> <new>, remove|rm, list -v, which|wi, log, -s/-t")
 	}
 	if track != trackBasic {
-		fmt.Fprintln(a.out, "  Nâng cao: init (-p/-g), {!raw}, {*secret} / SECRET(...), --no-log, --json, completion, doctor")
+		fmt.Fprintln(a.out, "  Nâng cao: init (-p/-g), {!raw}, {*secret} / SEC(...), --nl, -j, cp, dt")
 	}
 	if track == trackBasic {
 		fmt.Fprintln(a.out, `  Gợi ý: chạy "scli tutorial --advance" để học phần nâng cao (private, bảo mật, JSON, completion).`)
@@ -438,13 +438,13 @@ func buildTutorialSteps(track tutorialTrack) []tutorialStep {
 		},
 		{
 			title:   "Cơ bản — Thêm và chạy shortcut đầu tiên (add, <key>)",
-			explain: "Dùng `scli add key=command` để tạo shortcut mới, sau đó gọi `scli <key>` để chạy.",
+			explain: "Dùng `scli add <key> <command>` để tạo shortcut mới, sau đó gọi `scli <key>` để chạy.",
 			display: []string{
-				`scli add hello='echo Xin chao tu SCLI sandbox!'`,
+				`scli add hello 'echo Xin chao tu SCLI sandbox!'`,
 				`scli hello`,
 			},
 			cmds: [][]string{
-				{"add", "hello=echo Xin chao tu SCLI sandbox!"},
+				{"add", "hello", "echo Xin chao tu SCLI sandbox!"},
 				{"hello"},
 			},
 		},
@@ -462,35 +462,35 @@ func buildTutorialSteps(track tutorialTrack) []tutorialStep {
 		},
 		{
 			title:   "Cơ bản — Ghi đè, sửa và đổi tên shortcut (set -y, edit, rename)",
-			explain: "`set -y` ghi đè không cần hỏi lại; `edit` sửa lệnh tương tác; `rename old = new` đổi tên key.",
+			explain: "`set -y` ghi đè không cần hỏi lại; `edit` sửa lệnh tương tác; `rename <old> <new>` đổi tên key.",
 			display: []string{
-				`scli set -y hello='echo Hello updated!'`,
+				`scli set -y hello 'echo Hello updated!'`,
 				`scli edit hello   # (nhập: echo Edited cleanly!)`,
-				`scli rename hello = hi`,
+				`scli rename hello hi`,
 				`scli hi`,
 			},
 			cmds: [][]string{
-				{"set", "-y", "hello=echo Hello updated!"},
+				{"set", "-y", "hello", "echo Hello updated!"},
 				{"edit", "hello"},
-				{"rename", "hello", "=", "hi"},
+				{"rename", "hello", "hi"},
 				{"hi"},
 			},
 			stdin: []string{"", "echo Edited cleanly!\n", "", ""},
 		},
 		{
-			title:   "Cơ bản — Placeholder có mặc định & chạy thử (-s, -t, --skip)",
-			explain: "{name} bắt buộc truyền; {day=thu Hai} có giá trị mặc định. Dùng -s xem lệnh gốc, -t xem lệnh đã thay, --skip bỏ hỏi.",
+			title:   "Cơ bản — Placeholder có mặc định & chạy thử (-s, -t)",
+			explain: "{name} bắt buộc truyền; {day=thu Hai} tự dùng mặc định không cần hỏi; {?day=thu Hai} hỏi xác nhận (nhấn Enter để dùng mặc định).",
 			display: []string{
-				`scli add greet='echo Chao {name}, hom nay la {day=thu Hai}'`,
+				`scli add greet 'echo Chao {name}, hom nay la {day=thu Hai}'`,
 				`scli greet -s`,
-				`scli greet -t name="Ban moi" day="cuoi tuan"`,
-				`scli greet name="SCLI user" --skip`,
+				`scli greet -t name "Ban moi" day "cuoi tuan"`,
+				`scli greet name "SCLI user"`,
 			},
 			cmds: [][]string{
-				{"add", "greet=echo Chao {name}, hom nay la {day=thu Hai}"},
+				{"add", "greet", "echo Chao {name}, hom nay la {day=thu Hai}"},
 				{"greet", "-s"},
-				{"greet", "-t", "name=Ban moi", "day=cuoi tuan"},
-				{"greet", "name=SCLI user", "--skip"},
+				{"greet", "-t", "name", "Ban moi", "day", "cuoi tuan"},
+				{"greet", "name", "SCLI user"},
 			},
 		},
 		{
@@ -514,18 +514,18 @@ func buildTutorialSteps(track tutorialTrack) []tutorialStep {
 			title:   "Nâng cao — Từ điển Private theo project & cơ chế override (init, -p, -g)",
 			explain: "`scli init` tạo `.scli/private.toml` (0700/0600 trên Unix). Private tự động override Public; dùng -g để ép chạy Public.",
 			display: []string{
-				`scli -g add env='echo PUBLIC environment'`,
+				`scli -g add env 'echo PUBLIC environment'`,
 				`scli init`,
-				`scli -p add env='echo PRIVATE project environment'`,
+				`scli -p add env 'echo PRIVATE project environment'`,
 				`scli list -v`,
 				`scli env`,
 				`scli -g env`,
 				`scli which env`,
 			},
 			cmds: [][]string{
-				{"-g", "add", "env=echo PUBLIC environment"},
+				{"-g", "add", "env", "echo PUBLIC environment"},
 				{"init"},
-				{"-p", "add", "env=echo PRIVATE project environment"},
+				{"-p", "add", "env", "echo PRIVATE project environment"},
 				{"list", "-v"},
 				{"env"},
 				{"-g", "env"},
@@ -534,50 +534,50 @@ func buildTutorialSteps(track tutorialTrack) []tutorialStep {
 		},
 		{
 			title:   "Nâng cao — Quoting an toàn theo shell ({msg}) vs Raw command ({!cmd})",
-			explain: "{msg} tự động quote/escape riêng theo shell để chống injection; {!extra} / {raw:extra} chèn nguyên bản cho cờ/lệnh.",
+			explain: "{msg} tự động quote/escape riêng theo shell để chống injection; {branch=main} tự dùng mặc định; {?branch=main} hỏi xác nhận (Enter dùng mặc định); {!extra} / {raw:extra} chèn nguyên bản. Lưu ý trên PowerShell 5.1: ';' không dừng khi lệnh trước lỗi — nên kiểm tra $LASTEXITCODE hoặc bọc cmd /c \"cmd1 && cmd2\".",
 			display: []string{
-				`scli add say='echo {msg}'`,
-				`scli say -t msg='Xin chao "SCLI" & $HOME %OS%'`,
-				`scli say msg='An toan & Unicode OK'`,
-				`scli add rawdemo='echo prefix {!extra}'`,
-				`scli rawdemo -t extra='--flag -v'`,
+				`scli add say 'echo {msg}'`,
+				`scli say -t msg 'Xin chao "SCLI" & $HOME %OS%'`,
+				`scli say msg 'An toan & Unicode OK'`,
+				`scli add rawdemo 'echo prefix {!extra}'`,
+				`scli rawdemo -t extra '--flag -v'`,
 			},
 			cmds: [][]string{
-				{"add", "say=echo {msg}"},
-				{"say", "-t", `msg=Xin chao "SCLI" & $HOME %OS%`},
-				{"say", "msg=An toan & Unicode OK"},
-				{"add", "rawdemo=echo prefix {!extra}"},
-				{"rawdemo", "-t", "extra=--flag -v"},
+				{"add", "say", "echo {msg}"},
+				{"say", "-t", "msg", `Xin chao "SCLI" & $HOME %OS%`},
+				{"say", "msg", "An toan & Unicode OK"},
+				{"add", "rawdemo", "echo prefix {!extra}"},
+				{"rawdemo", "-t", "extra", "--flag -v"},
 			},
 		},
 		{
 			title:   "Nâng cao — Ép kiểu NUM(...), STR(...) và giữ nguyên ${ENV_VAR}",
 			explain: "NUM(12,9) chuẩn hóa số thập phân (chặn NaN/Inf); STR(...) giữ nguyên chuỗi; ${VAR} được giữ lại cho shell xử lý.",
 			display: []string{
-				`scli add cfg='echo Port={port} App={label} Home=${HOME}'`,
-				`scli cfg -t port='NUM(12,5)' label='STR(my-app)'`,
+				`scli add cfg 'echo Port={port} App={label} Home=${HOME}'`,
+				`scli cfg -t port 'NUM(12,5)' label 'STR(my-app)'`,
 			},
 			cmds: [][]string{
-				{"add", "cfg=echo Port={port} App={label} Home=${HOME}"},
-				{"cfg", "-t", "port=NUM(12,5)", "label=STR(my-app)"},
+				{"add", "cfg", "echo Port={port} App={label} Home=${HOME}"},
+				{"cfg", "-t", "port", "NUM(12,5)", "label", "STR(my-app)"},
 			},
 		},
 		{
-			title:   "Nâng cao — Bảo mật log: {*secret}, SECRET(...) và --no-log",
-			explain: "{*token} / {secret:token} và SECRET(...) ẩn giá trị thành *** trong log; --no-log tắt hẳn việc ghi log cho shortcut.",
+			title:   "Nâng cao — Bảo mật log: {*secret}, SEC(...) và --nl/--no-log",
+			explain: "{*token} / {secret:token} và SEC(...) ẩn giá trị thành *** trong log; --nl/--no-log tắt hẳn việc ghi log cho shortcut.",
 			display: []string{
-				`scli add auth='echo Token={*token} User={user}'`,
-				`scli auth token='real-api-key' user='SECRET(alice-secret)'`,
+				`scli add auth 'echo Token={*token} User={user}'`,
+				`scli auth token 'real-api-key' user 'SEC(alice-secret)'`,
 				`scli log -n 2`,
-				`scli add --no-log quiet='echo Hidden command'`,
+				`scli add --nl quiet 'echo Hidden command'`,
 				`scli which quiet`,
 				`scli quiet`,
 			},
 			cmds: [][]string{
-				{"add", "auth=echo Token={*token} User={user}"},
-				{"auth", "token=real-api-key", "user=SECRET(alice-secret)"},
+				{"add", "auth", "echo Token={*token} User={user}"},
+				{"auth", "token", "real-api-key", "user", "SEC(alice-secret)"},
 				{"log", "-n", "2"},
-				{"add", "--no-log", "quiet=echo Hidden command"},
+				{"add", "--nl", "quiet", "echo Hidden command"},
 				{"which", "quiet"},
 				{"quiet"},
 			},

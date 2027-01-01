@@ -91,7 +91,7 @@ func TestPrivateMissingPrintsErrorAndUnknownArgValidatedBeforePrompt(t *testing.
 
 	// Unknown placeholder must fail BEFORE prompting for required {msg}.
 	a2, stdout2, stderr2 := newCapturedApp(t, "should not be read\n")
-	_, err := a2.expand(`git commit -m "{msg}"`, map[string]string{"typo": "1"}, false)
+	_, err := a2.expand(`git commit -m "{msg}"`, map[string]string{"typo": "1"})
 	if err == nil || !strings.Contains(err.Error(), "typo") {
 		t.Fatalf("expected unknown placeholder error, got %v", err)
 	}
@@ -101,7 +101,7 @@ func TestPrivateMissingPrintsErrorAndUnknownArgValidatedBeforePrompt(t *testing.
 
 	// Interactive prompt must go to stderr so stdout stays clean (and spaces are shell-quoted).
 	a3, stdout3, stderr3 := newCapturedApp(t, "hello world\n")
-	val, err := a3.expandForShell(`echo {msg}`, nil, false, "bash")
+	val, err := a3.expandForShell(`echo {msg}`, nil, "bash")
 	if err != nil || val != "echo 'hello world'" {
 		t.Fatalf("expandForShell = %q, %v", val, err)
 	}
@@ -126,19 +126,19 @@ func TestNormalizeInputRejectsSpecialFloats(t *testing.T) {
 
 func TestSetYesEditRenameRemoveAndSuggestions(t *testing.T) {
 	a, stdout, stderr := newCapturedApp(t, "")
-	if code := a.run([]string{"-g", "add", "deploy=echo v1"}); code != 0 {
+	if code := a.run([]string{"-g", "add", "deploy", "echo v1"}); code != 0 {
 		t.Fatalf("add: %d %s", code, stderr.String())
 	}
 	// Duplicate add should suggest clean command without double space.
 	stderr.Reset()
-	if code := a.run([]string{"add", "deploy=echo v2"}); code != 2 {
+	if code := a.run([]string{"add", "deploy", "echo v2"}); code != 2 {
 		t.Fatalf("dup add code = %d", code)
 	}
 	if strings.Contains(stderr.String(), "scli  set") {
 		t.Fatalf("double space in suggestion: %q", stderr.String())
 	}
 	// Non-interactive overwrite with -y.
-	if code := a.run([]string{"set", "-y", "deploy=echo v2"}); code != 0 {
+	if code := a.run([]string{"set", "-y", "deploy", "echo v2"}); code != 0 {
 		t.Fatalf("set -y: %d %s", code, stderr.String())
 	}
 	// Typo suggestion on unknown shortcut.
@@ -158,8 +158,8 @@ func TestSetYesEditRenameRemoveAndSuggestions(t *testing.T) {
 	if !strings.Contains(stdout.String(), "Không có thay đổi") {
 		t.Fatalf("expected no-change message, got %q", stdout.String())
 	}
-	// Rename old = new and remove typo suggestion.
-	if code := a.run([]string{"rename", "deploy", "=", "ship"}); code != 0 {
+	// Rename <old> <new> and remove typo suggestion.
+	if code := a.run([]string{"rename", "deploy", "ship"}); code != 0 {
 		t.Fatalf("rename: %d %s", code, stderr.String())
 	}
 	stderr.Reset()
@@ -172,14 +172,15 @@ func TestSetYesEditRenameRemoveAndSuggestions(t *testing.T) {
 	if code := a.run([]string{"remove", "ship"}); code != 0 {
 		t.Fatalf("remove: %d", code)
 	}
-	// Old abbreviated commands rm/rn must no longer be treated as builtins.
-	stderr.Reset()
-	if code := a.run([]string{"rm", "ship"}); code != 2 {
-		t.Fatalf("legacy rm code = %d, want 2", code)
+	// Short command aliases rm and rn are now supported in v0.2.0.
+	if code := a.run([]string{"add", "tmp_rn", "echo hi"}); code != 0 {
+		t.Fatalf("add tmp_rn: %d %s", code, stderr.String())
 	}
-	stderr.Reset()
-	if code := a.run([]string{"rn", "a", "=", "b"}); code != 2 {
-		t.Fatalf("legacy rn code = %d, want 2", code)
+	if code := a.run([]string{"rn", "tmp_rn", "tmp_rn2"}); code != 0 {
+		t.Fatalf("rn alias: %d %s", code, stderr.String())
+	}
+	if code := a.run([]string{"rm", "tmp_rn2"}); code != 0 {
+		t.Fatalf("rm alias: %d %s", code, stderr.String())
 	}
 }
 
@@ -456,7 +457,7 @@ func TestBatchEscapeAndDoctorAndCompletion(t *testing.T) {
 	if code := a.run([]string{"__complete", "hello", ""}); code != 0 {
 		t.Fatalf("__complete hello: %d", code)
 	}
-	if !strings.Contains(stdout.String(), "msg=") || !strings.Contains(stdout.String(), "--test") {
+	if !strings.Contains(stdout.String(), "msg") || !strings.Contains(stdout.String(), "--test") {
 		t.Fatalf("__complete hello = %q", stdout.String())
 	}
 }
@@ -636,7 +637,7 @@ func TestShellSpecificPlaceholderQuotingAndRawMode(t *testing.T) {
 		{"cmd.exe", `echo {msg}`, "Tiếng Việt", `echo "Tiếng Việt"`},
 	}
 	for _, tc := range cases {
-		got, err := a.expandForShell(tc.tpl, map[string]string{"msg": tc.val}, false, tc.shell)
+		got, err := a.expandForShell(tc.tpl, map[string]string{"msg": tc.val}, tc.shell)
 		if err != nil {
 			t.Errorf("expandForShell(%q, %q, %q) err = %v", tc.shell, tc.tpl, tc.val, err)
 			continue
@@ -651,21 +652,21 @@ func TestShellSpecificPlaceholderQuotingAndRawMode(t *testing.T) {
 		if err := validatePlaceholders(tpl); err != nil {
 			t.Fatalf("validatePlaceholders(%q): %v", tpl, err)
 		}
-		got, err := a.expandForShell(tpl, map[string]string{"flags": "-v -run TestFoo"}, false, "bash")
+		got, err := a.expandForShell(tpl, map[string]string{"flags": "-v -run TestFoo"}, "bash")
 		if err != nil || got != "go test -v -run TestFoo" {
 			t.Fatalf("raw expand(%q) = %q, %v", tpl, got, err)
 		}
 	}
 
 	// CMD rejects newlines in data placeholders, while all shells reject NUL bytes.
-	if _, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "line1\nline2"}, false, "cmd.exe"); err == nil {
+	if _, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "line1\nline2"}, "cmd.exe"); err == nil {
 		t.Fatal("expected CMD to reject newline in data placeholder")
 	}
-	if _, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "bad\x00val"}, false, "bash"); err == nil {
+	if _, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "bad\x00val"}, "bash"); err == nil {
 		t.Fatal("expected NUL byte to be rejected")
 	}
-	// Invalid placeholder prefixes must still fail validation.
-	for _, bad := range []string{`echo {!!cmd}`, `echo {unknown:cmd}`, `echo {**sec}`} {
+	// Invalid placeholder prefixes (including removed combined word prefixes) must fail validation.
+	for _, bad := range []string{`echo {!!cmd}`, `echo {unknown:cmd}`, `echo {**sec}`, `echo {raw:secret:tok}`, `echo {secret:raw:tok}`} {
 		if err := validatePlaceholders(bad); err == nil {
 			t.Errorf("validatePlaceholders(%q) should fail", bad)
 		}
@@ -680,7 +681,7 @@ func TestShellSpecificPlaceholderQuotingAndRawMode(t *testing.T) {
 		if err := os.WriteFile(a.publicPath(), []byte("say = 'echo {msg}'\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if code := a.run([]string{"say", "msg=hi & echo pwned > " + marker}); code != 0 {
+		if code := a.run([]string{"say", "msg", "hi & echo pwned > " + marker}); code != 0 {
 			t.Fatalf("cmd safe run failed with code %d", code)
 		}
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -688,7 +689,7 @@ func TestShellSpecificPlaceholderQuotingAndRawMode(t *testing.T) {
 		}
 		// PowerShell injection attempt
 		t.Setenv("SCLI_SHELL", "powershell")
-		if code := a.run([]string{"say", "msg=hi; New-Item -Path '" + marker + "' -ItemType File"}); code != 0 {
+		if code := a.run([]string{"say", "msg", "hi; New-Item -Path '" + marker + "' -ItemType File"}); code != 0 {
 			t.Fatalf("powershell safe run failed with code %d", code)
 		}
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -699,7 +700,7 @@ func TestShellSpecificPlaceholderQuotingAndRawMode(t *testing.T) {
 		if err := os.WriteFile(a.publicPath(), []byte("say = 'echo {msg}'\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if code := a.run([]string{"say", "msg=hi; touch " + marker}); code != 0 {
+		if code := a.run([]string{"say", "msg", "hi; touch " + marker}); code != 0 {
 			t.Fatalf("sh safe run failed with code %d", code)
 		}
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -716,17 +717,17 @@ func TestSensitivePlaceholdersNoLogAndRotation(t *testing.T) {
 		t.Setenv("SCLI_SHELL", "/bin/sh")
 	}
 
-	// Secret placeholders {*token}, {secret:key}, and runtime SECRET(...) must redact logs.
+	// Secret placeholders {*token}, {secret:key}, and runtime SEC(...) must redact logs.
 	tpl := `echo {user} {*token} {secret:api} {!*rawsec}`
 	if err := validatePlaceholders(tpl); err != nil {
 		t.Fatalf("validatePlaceholders: %v", err)
 	}
 	execCmd, logCmd, err := a.expandDetailed(tpl, map[string]string{
-		"user":   "SECRET(alice-secret)",
+		"user":   "SEC(alice-secret)",
 		"token":  "tok-12345",
 		"api":    "api-99999",
 		"rawsec": "raw-secret-val",
-	}, false, "bash")
+	}, "bash")
 	if err != nil {
 		t.Fatalf("expandDetailed: %v", err)
 	}
@@ -743,10 +744,10 @@ func TestSensitivePlaceholdersNoLogAndRotation(t *testing.T) {
 	}
 
 	// Per-shortcut --no-log persisted via [_no_log], preserved across saveDict, migrated on rename.
-	if code := a.run([]string{"-g", "add", "--no-log", "login=echo {*tok}"}); code != 0 {
+	if code := a.run([]string{"-g", "add", "--no-log", "login", "echo {*tok}"}); code != 0 {
 		t.Fatalf("add --no-log: %d %s", code, stderr.String())
 	}
-	if code := a.run([]string{"login", "tok=my-super-secret"}); code != 0 {
+	if code := a.run([]string{"login", "tok", "my-super-secret"}); code != 0 {
 		t.Fatalf("run login: %d %s", code, stderr.String())
 	}
 	pubLog := filepath.Join(filepath.Dir(a.publicPath()), "log.txt")
@@ -768,7 +769,7 @@ func TestSensitivePlaceholdersNoLogAndRotation(t *testing.T) {
 	}
 
 	// rename migrates _no_log; edit --log re-enables logging.
-	if code := a.run([]string{"-g", "rename", "login", "=", "auth"}); code != 0 {
+	if code := a.run([]string{"-g", "rename", "login", "auth"}); code != 0 {
 		t.Fatalf("rename: %d %s", code, stderr.String())
 	}
 	state, err := a.loadDictState(a.publicPath())
@@ -778,11 +779,11 @@ func TestSensitivePlaceholdersNoLogAndRotation(t *testing.T) {
 	if code := a.run([]string{"-g", "edit", "--log", "auth"}); code != 0 {
 		t.Fatalf("edit --log: %d %s", code, stderr.String())
 	}
-	if code := a.run([]string{"auth", "tok=super-secret-value"}); code != 0 {
+	if code := a.run([]string{"auth", "tok", "super-secret-value"}); code != 0 {
 		t.Fatalf("run auth: %d", code)
 	}
 	// Runtime --no-log flag skips logging even when shortcut logging is enabled.
-	if code := a.run([]string{"auth", "--no-log", "tok=never-logged"}); code != 0 {
+	if code := a.run([]string{"auth", "--no-log", "tok", "never-logged"}); code != 0 {
 		t.Fatalf("run auth --no-log: %d", code)
 	}
 	logBytes, err := os.ReadFile(pubLog)
@@ -1047,7 +1048,7 @@ func TestTutorialBasicAdvanceAllAndInteractive(t *testing.T) {
 
 	// --interactive lets user run custom commands, blocks install/uninstall, skips, and quits via `scli tutorial --exit`.
 	userScript := strings.Join([]string{
-		"scli add custom='echo from-user-interactive'",
+		"scli add custom 'echo from-user-interactive'",
 		"scli custom",
 		"", // run step 1
 		"install",
@@ -1101,7 +1102,7 @@ func TestSecretMaskingEverywhereNushellAndEditorParsing(t *testing.T) {
 	// --test must redact secret values and emit a notice on stderr.
 	stdout.Reset()
 	stderr.Reset()
-	if code := a.run([]string{"login", "--test", "token=runtime-secret-xyz"}); code != 0 {
+	if code := a.run([]string{"login", "--test", "token", "runtime-secret-xyz"}); code != 0 {
 		t.Fatalf("login --test: %d %s", code, stderr.String())
 	}
 	if strings.Contains(stdout.String(), "runtime-secret-xyz") || !strings.Contains(stdout.String(), "***") {
@@ -1134,9 +1135,9 @@ func TestSecretMaskingEverywhereNushellAndEditorParsing(t *testing.T) {
 		t.Fatalf("list --json leaked secret default:\n%s", stdout.String())
 	}
 
-	// Interactive prompt must mask secret default.
+	// Interactive prompt for {?*tok=hidden-def} must mask secret default.
 	aPrompt, _, errPrompt := newCapturedApp(t, "\n")
-	execVal, logVal, err := aPrompt.expandDetailed(`echo {*tok=hidden-def}`, nil, false, "bash")
+	execVal, logVal, err := aPrompt.expandDetailed(`echo {?*tok=hidden-def}`, nil, "bash")
 	if err != nil || execVal != "echo hidden-def" || logVal != "echo ***" {
 		t.Fatalf("prompt default expand = %q, %q, %v", execVal, logVal, err)
 	}
@@ -1146,7 +1147,7 @@ func TestSecretMaskingEverywhereNushellAndEditorParsing(t *testing.T) {
 
 	// Error message when running shortcut with bad arg must mask secret defaults.
 	stderr.Reset()
-	if code := a.run([]string{"login", "typo=1"}); code != 2 {
+	if code := a.run([]string{"login", "typo", "1"}); code != 2 {
 		t.Fatalf("login typo: %d", code)
 	}
 	if strings.Contains(stderr.String(), "super-default-secret") {
@@ -1154,11 +1155,11 @@ func TestSecretMaskingEverywhereNushellAndEditorParsing(t *testing.T) {
 	}
 
 	// Nushell quoting & refresh command.
-	gotNu, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "it's '#raw'#"}, false, "nu.exe")
+	gotNu, err := a.expandForShell(`echo {msg}`, map[string]string{"msg": "it's '#raw'#"}, "nu.exe")
 	if err != nil || gotNu != "echo r##'it's '#raw'#'##" {
 		t.Fatalf("nushell raw quote = %q, err=%v", gotNu, err)
 	}
-	gotNuDbl, err := a.expandForShell(`echo "{msg}"`, map[string]string{"msg": `a"b\c`}, false, "nu")
+	gotNuDbl, err := a.expandForShell(`echo "{msg}"`, map[string]string{"msg": `a"b\c`}, "nu")
 	if err != nil || gotNuDbl != `echo "a\"b\\c"` {
 		t.Fatalf("nushell double quote = %q, err=%v", gotNuDbl, err)
 	}
@@ -1188,10 +1189,10 @@ func TestSecretMaskingEverywhereNushellAndEditorParsing(t *testing.T) {
 		t.Fatalf("duplicate -o should fail with 2, got %d", code)
 	}
 
-	// Completion: rename suggests "=" at position 3.
+	// Completion: rename does not suggest "=" after removing '=' syntax.
 	stdout.Reset()
-	if code := a.run([]string{"__complete", "rename", "login", ""}); code != 0 || strings.TrimSpace(stdout.String()) != "=" {
-		t.Fatalf("__complete rename arg3 = %q (code=%d)", stdout.String(), code)
+	if code := a.run([]string{"__complete", "rename", "login", ""}); code != 0 || strings.TrimSpace(stdout.String()) != "" {
+		t.Fatalf("__complete rename arg3 = %q (code=%d), want empty", stdout.String(), code)
 	}
 
 	// Tutorial blocks log -e and --exit skips active PID marker.
@@ -1218,23 +1219,23 @@ func TestSecretMaskingEverywhereNushellAndEditorParsing(t *testing.T) {
 }
 
 func TestDeepBugsNestedSecretNuRawLogBoundaryAndTOMLQuotedKey(t *testing.T) {
-	// 1. Nested parentheses in SECRET(...) must mask the entire secret.
-	if got := maskSecretLiterals("echo SECRET(pass(1)word) end"); got != "echo SECRET(***) end" {
+	// 1. Nested parentheses in SEC(...) must mask the entire secret.
+	if got := maskSecretLiterals("echo SEC(pass(1)word) end"); got != "echo SEC(***) end" {
 		t.Fatalf("maskSecretLiterals nested = %q", got)
 	}
-	// Unclosed SECRET( must not leak trailing text.
-	if got := maskSecretLiterals("echo SECRET(leaked-tail"); got != "echo SECRET(***)" {
+	// Unclosed SEC( must not leak trailing text.
+	if got := maskSecretLiterals("echo SEC(leaked-tail"); got != "echo SEC(***)" {
 		t.Fatalf("maskSecretLiterals unclosed = %q", got)
 	}
 
-	// 2. Literal SECRET(...) inside template chunk must be masked in logCmd.
+	// 2. Literal SEC(...) inside template chunk must be masked in logCmd.
 	a, _, _ := newCapturedApp(t, "")
-	_, logCmd, err := a.expandDetailed(`echo SECRET(hardcoded-pass) {msg}`, map[string]string{"msg": "hi"}, false, "bash")
+	_, logCmd, err := a.expandDetailed(`echo SEC(hardcoded-pass) {msg}`, map[string]string{"msg": "hi"}, "bash")
 	if err != nil {
 		t.Fatalf("expandDetailed: %v", err)
 	}
-	if strings.Contains(logCmd, "hardcoded-pass") || !strings.Contains(logCmd, "SECRET(***)") {
-		t.Fatalf("template SECRET literal leaked in logCmd: %q", logCmd)
+	if strings.Contains(logCmd, "hardcoded-pass") || !strings.Contains(logCmd, "SEC(***)") {
+		t.Fatalf("template SEC literal leaked in logCmd: %q", logCmd)
 	}
 
 	// 3. Nushell raw string r#'...'# must not flip quote context for subsequent placeholders.
@@ -1268,7 +1269,7 @@ func TestDeepBugsNestedSecretNuRawLogBoundaryAndTOMLQuotedKey(t *testing.T) {
 		if err := os.WriteFile(a.publicPath(), []byte("say = 'echo \"{msg}\"'\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if code := a.run([]string{"say", `msg=a" & echo pwn > ` + marker + ` & "`}); code != 0 {
+		if code := a.run([]string{"say", "msg", `a" & echo pwn > ` + marker + ` & "`}); code != 0 {
 			t.Fatalf("cmd quoted run failed: %d", code)
 		}
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -1291,20 +1292,23 @@ func TestVersionHelpTestSkipAndOverwriteMask(t *testing.T) {
 		}
 	}
 
-	// 2. -t combined with --skip works cleanly; -s with -t or --skip and duplicate flags remain rejected.
-	if code := a.run([]string{"-g", "add", "alpha=echo a {name=world}"}); code != 0 {
+	// 2. {name=default} auto-applies default in -t without any --skip flag; --skip is removed.
+	if code := a.run([]string{"-g", "add", "alpha", "echo a {name=world}"}); code != 0 {
 		t.Fatalf("add alpha: %d %s", code, stderr.String())
 	}
-	if code := a.run([]string{"-g", "add", "beta=echo b {*tok=hide-me-def}"}); code != 0 {
+	if code := a.run([]string{"-g", "add", "beta", "echo b {*tok=hide-me-def}"}); code != 0 {
 		t.Fatalf("add beta: %d %s", code, stderr.String())
 	}
 
 	stdout.Reset()
-	if code := a.run([]string{"alpha", "-t", "--skip"}); code != 0 || !strings.Contains(stdout.String(), "echo a world") {
-		t.Fatalf("alpha -t --skip: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	if code := a.run([]string{"alpha", "-t"}); code != 0 || !strings.Contains(stdout.String(), "echo a world") {
+		t.Fatalf("alpha -t: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
 	}
-	if code := a.run([]string{"alpha", "-s", "--skip"}); code != 2 {
-		t.Fatalf("alpha -s --skip code = %d, want 2", code)
+	if code := a.run([]string{"alpha", "-s", "-t"}); code != 2 {
+		t.Fatalf("alpha -s -t code = %d, want 2", code)
+	}
+	if code := a.run([]string{"alpha", "-t", "--skip"}); code != 2 {
+		t.Fatalf("removed --skip should fail with code 2, got %d", code)
 	}
 	if code := a.run([]string{"alpha", "-t", "-t"}); code != 2 {
 		t.Fatalf("alpha -t -t code = %d, want 2", code)
@@ -1313,7 +1317,7 @@ func TestVersionHelpTestSkipAndOverwriteMask(t *testing.T) {
 	// 3. set overwrite prompt and edit prompt mask secret defaults.
 	a.in = bufio.NewReader(strings.NewReader("n\n"))
 	stderr.Reset()
-	if code := a.run([]string{"-g", "set", "beta=echo b2 {*tok=new-hidden-val}"}); code != 0 {
+	if code := a.run([]string{"-g", "set", "beta", "echo b2 {*tok=new-hidden-val}"}); code != 0 {
 		t.Fatalf("set beta cancel: %d", code)
 	}
 	if strings.Contains(stderr.String(), "hide-me-def") || strings.Contains(stderr.String(), "new-hidden-val") {
@@ -1333,8 +1337,8 @@ func TestVersionHelpTestSkipAndOverwriteMask(t *testing.T) {
 func TestDeepBugFixesRound2(t *testing.T) {
 	a, stdout, stderr := newCapturedApp(t, "")
 
-	// 1. Non-secret placeholder with SECRET(...) default must be masked in which, list --json, --help, and prompt.
-	if err := os.WriteFile(a.publicPath(), []byte(`wrap = 'echo {msg=SECRET(inline-def-999)}'`+"\n"), 0o644); err != nil {
+	// 1. Non-secret placeholder with SEC(...) default must be masked in which, list --json, --help, and prompt.
+	if err := os.WriteFile(a.publicPath(), []byte(`wrap = 'echo {msg=SEC(inline-def-999)}'`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"which", "wrap"}, {"which", "--json", "wrap"}, {"list", "--json"}, {"wrap", "--help"}} {
@@ -1343,27 +1347,27 @@ func TestDeepBugFixesRound2(t *testing.T) {
 			t.Fatalf("%v code = %d stderr=%q", args, code, stderr.String())
 		}
 		if strings.Contains(stdout.String(), "inline-def-999") {
-			t.Fatalf("%v leaked SECRET default:\n%s", args, stdout.String())
+			t.Fatalf("%v leaked SEC default:\n%s", args, stdout.String())
 		}
 	}
 	aPrompt, _, errPrompt := newCapturedApp(t, "\n")
-	execVal, logVal, err := aPrompt.expandDetailed(`echo {msg=SECRET(prompt-def-888)}`, nil, false, "bash")
+	execVal, logVal, err := aPrompt.expandDetailed(`echo {?msg=SEC(prompt-def-888)}`, nil, "bash")
 	if err != nil || execVal != "echo prompt-def-888" || logVal != "echo ***" {
 		t.Fatalf("expandDetailed = %q, %q, %v", execVal, logVal, err)
 	}
-	if strings.Contains(errPrompt.String(), "prompt-def-888") || !strings.Contains(errPrompt.String(), "SECRET(***)") {
-		t.Fatalf("prompt leaked SECRET default: %q", errPrompt.String())
+	if strings.Contains(errPrompt.String(), "prompt-def-888") || !strings.Contains(errPrompt.String(), "SEC(***)") {
+		t.Fatalf("prompt leaked SEC default: %q", errPrompt.String())
 	}
 
-	// 2. Balanced paren unwrapping for STR/SECRET/NUM.
-	if val, sec, err := normalizeInputDetailed("SECRET(a) + SECRET(b)"); err != nil || sec || val != "SECRET(a) + SECRET(b)" {
-		t.Fatalf("compound SECRET unwrapped wrongly: %q, sec=%v, err=%v", val, sec, err)
+	// 2. Balanced paren unwrapping for STR/SEC/NUM.
+	if val, sec, err := normalizeInputDetailed("SEC(a) + SEC(b)"); err != nil || sec || val != "SEC(a) + SEC(b)" {
+		t.Fatalf("compound SEC unwrapped wrongly: %q, sec=%v, err=%v", val, sec, err)
 	}
 	if val, sec, err := normalizeInputDetailed("STR(a) + STR(b)"); err != nil || sec || val != "STR(a) + STR(b)" {
 		t.Fatalf("compound STR unwrapped wrongly: %q, sec=%v, err=%v", val, sec, err)
 	}
-	if val, sec, err := normalizeInputDetailed("SECRET(pass(1)word)"); err != nil || !sec || val != "pass(1)word" {
-		t.Fatalf("nested SECRET failed: %q, sec=%v, err=%v", val, sec, err)
+	if val, sec, err := normalizeInputDetailed("SEC(pass(1)word)"); err != nil || !sec || val != "pass(1)word" {
+		t.Fatalf("nested SEC failed: %q, sec=%v, err=%v", val, sec, err)
 	}
 
 	// 3. repositoryOwnerName rejects malformed paths/queries.
@@ -1373,17 +1377,21 @@ func TestDeepBugFixesRound2(t *testing.T) {
 		}
 	}
 
-	// 4. log PATH=file before -e works; PATH=file without -e fails.
+	// 4. log -o file before -e works; -o file without -e fails; old PATH= rejected with migration hint.
 	a.logRecord(scopePublic, "OK", "wrap", 0, "echo ok")
 	outPath := filepath.Join(a.cwd, "rev-export.txt")
-	if code := a.run([]string{"log", "PATH=" + outPath, "-e"}); code != 0 {
-		t.Fatalf("log PATH= -e code = %d stderr=%q", code, stderr.String())
+	if code := a.run([]string{"log", "-o", outPath, "-e"}); code != 0 {
+		t.Fatalf("log -o -e code = %d stderr=%q", code, stderr.String())
 	}
 	if _, err := os.Stat(outPath); err != nil {
 		t.Fatalf("exported file missing: %v", err)
 	}
-	if code := a.run([]string{"log", "PATH=" + outPath}); code != 2 {
-		t.Fatalf("log PATH= without -e code = %d, want 2", code)
+	if code := a.run([]string{"log", "-o", outPath}); code != 2 {
+		t.Fatalf("log -o without -e code = %d, want 2", code)
+	}
+	stderr.Reset()
+	if code := a.run([]string{"log", "-e", "PATH=" + outPath}); code != 2 || !strings.Contains(stderr.String(), "-e -o") {
+		t.Fatalf("legacy PATH= should be rejected with hint: code=%d stderr=%q", code, stderr.String())
 	}
 
 	// 5. formatRefreshPathCommand handles .exe/additional POSIX shells.
@@ -1447,16 +1455,16 @@ func TestDeepBugFixesRound2(t *testing.T) {
 		t.Fatalf("which --json dups leaked default:\n%s", stdout.String())
 	}
 
-	// 9. Compound SECRET(...) passed at runtime on non-secret placeholder must mask inner values in logCmd.
-	execComp, logComp, err := a.expandDetailed(`echo {msg}`, map[string]string{"msg": "SECRET(alpha) + SECRET(beta)"}, false, "bash")
+	// 9. Compound SEC(...) passed at runtime on non-secret placeholder must mask inner values in logCmd.
+	execComp, logComp, err := a.expandDetailed(`echo {msg}`, map[string]string{"msg": "SEC(alpha) + SEC(beta)"}, "bash")
 	if err != nil {
 		t.Fatalf("expandDetailed compound secret: %v", err)
 	}
-	if !strings.Contains(execComp, "SECRET(alpha)") || !strings.Contains(execComp, "SECRET(beta)") {
-		t.Fatalf("execComp unexpectedly stripped compound SECRET: %q", execComp)
+	if !strings.Contains(execComp, "SEC(alpha)") || !strings.Contains(execComp, "SEC(beta)") {
+		t.Fatalf("execComp unexpectedly stripped compound SEC: %q", execComp)
 	}
-	if strings.Contains(logComp, "alpha") || strings.Contains(logComp, "beta") || !strings.Contains(logComp, "SECRET(***) + SECRET(***)") {
-		t.Fatalf("logComp leaked compound SECRET: %q", logComp)
+	if strings.Contains(logComp, "alpha") || strings.Contains(logComp, "beta") || !strings.Contains(logComp, "SEC(***) + SEC(***)") {
+		t.Fatalf("logComp leaked compound SEC: %q", logComp)
 	}
 }
 
@@ -1473,7 +1481,7 @@ func TestAuditRound3Improvements(t *testing.T) {
 		{`echo {msg}`, `\%OS%`, `\\"^%`},
 		{`echo "{msg}"`, `\!PATH!`, `\\"^!`},
 	} {
-		out, _, err := a.expandDetailed(tc.tpl, map[string]string{"msg": tc.val}, false, "cmd")
+		out, _, err := a.expandDetailed(tc.tpl, map[string]string{"msg": tc.val}, "cmd")
 		if err != nil {
 			t.Fatalf("expandDetailed CMD %q %q: %v", tc.tpl, tc.val, err)
 		}
@@ -1483,18 +1491,18 @@ func TestAuditRound3Improvements(t *testing.T) {
 	}
 
 	// 2. Nushell interpolated strings: $"..." escapes '(' and $'...' is rejected.
-	nuOut, _, err := a.expandDetailed(`echo $"hello {msg}"`, map[string]string{"msg": "(whoami)"}, false, "nu")
+	nuOut, _, err := a.expandDetailed(`echo $"hello {msg}"`, map[string]string{"msg": "(whoami)"}, "nu")
 	if err != nil {
 		t.Fatalf("expandDetailed Nu interp double: %v", err)
 	}
 	if !strings.Contains(nuOut, `\(whoami)`) {
 		t.Fatalf("Nu interp double did not escape '(': %q", nuOut)
 	}
-	if _, _, err := a.expandDetailed(`echo $'hello {msg}'`, map[string]string{"msg": "(whoami)"}, false, "nu"); err == nil {
+	if _, _, err := a.expandDetailed(`echo $'hello {msg}'`, map[string]string{"msg": "(whoami)"}, "nu"); err == nil {
 		t.Fatalf("expected error for Nushell single-quoted interpolated string $'...'")
 	}
 	// Plain Nushell double-quoted string should NOT escape '('.
-	nuPlain, _, err := a.expandDetailed(`echo "hello {msg}"`, map[string]string{"msg": "(ok)"}, false, "nu")
+	nuPlain, _, err := a.expandDetailed(`echo "hello {msg}"`, map[string]string{"msg": "(ok)"}, "nu")
 	if err != nil || !strings.Contains(nuPlain, `(ok)`) || strings.Contains(nuPlain, `\(`) {
 		t.Fatalf("Nu plain double quote unexpected output: %q err=%v", nuPlain, err)
 	}
@@ -1510,13 +1518,13 @@ func TestAuditRound3Improvements(t *testing.T) {
 		t.Fatalf("POSIX after $(...) ctx = %v, want ctxDoubleQuote", ctx)
 	}
 
-	// 4. Order-independent duplicate placeholder defaults (expand --skip + which --json).
+	// 4. Order-independent duplicate placeholder defaults (expand + which --json).
 	if err := os.WriteFile(a.publicPath(), []byte(`dupdef = 'echo {env} --flag={env=prod}'`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	expDup, _, err := a.expandDetailed(`echo {env} --flag={env=prod}`, nil, true, "bash")
+	expDup, _, err := a.expandDetailed(`echo {env} --flag={env=prod}`, nil, "bash")
 	if err != nil {
-		t.Fatalf("expected --skip to succeed with default on 2nd occurrence: %v", err)
+		t.Fatalf("expected auto-default to succeed with default on 2nd occurrence: %v", err)
 	}
 	if expDup != `echo prod --flag=prod` {
 		t.Fatalf("expDup = %q, want %q", expDup, `echo prod --flag=prod`)
@@ -1610,7 +1618,7 @@ func TestAuditRound3Improvements(t *testing.T) {
 	if err := os.WriteFile(a.publicPath(), []byte("# note with \"\"\" triple quotes\nhi = 'echo hi'\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := a.run([]string{"add", "bye=echo bye"}); code != 0 {
+	if code := a.run([]string{"add", "bye", "echo bye"}); code != 0 {
 		t.Fatalf("add bye failed: %d stderr=%q", code, stderr.String())
 	}
 	rawPub, _ := os.ReadFile(a.publicPath())
@@ -1658,7 +1666,7 @@ func TestShortcutReferences(t *testing.T) {
 		`welcome = '{@greet} && echo done'`,
 		`say = 'echo {msg}'`,
 		`tag = 'v0.1.8'`,
-		`sec-val = 'SECRET(super-secret-ref)'`,
+		`sec-val = 'SEC(super-secret-ref)'`,
 		`sec-holder = 'echo {*tok=inner-secret}'`,
 		`use-sec-holder = '{@sec-holder}'`,
 		`quiet-ref = 'echo hush'`,
@@ -1712,7 +1720,7 @@ func TestShortcutReferences(t *testing.T) {
 
 	// 3. Transitive placeholders inside referenced shortcut.
 	stdout.Reset()
-	if code := a.run([]string{"welcome", "-t", "who=An"}); code != 0 {
+	if code := a.run([]string{"welcome", "-t", "who", "An"}); code != 0 {
 		t.Fatalf("welcome -t code = %d stderr=%q", code, stderr.String())
 	}
 	if strings.TrimSpace(stdout.String()) != "echo hello An && echo done" {
@@ -1721,35 +1729,35 @@ func TestShortcutReferences(t *testing.T) {
 
 	// 4. Runtime input REF(key), @key, literal unknown @handle, STR(@tag), and missing REF.
 	stdout.Reset()
-	if code := a.run([]string{"say", "-t", "msg=REF(tag)"}); code != 0 {
+	if code := a.run([]string{"say", "-t", "msg", "REF(tag)"}); code != 0 {
 		t.Fatalf("say REF(tag) code = %d stderr=%q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "v0.1.8") {
 		t.Fatalf("say REF(tag) got %q", stdout.String())
 	}
 	stdout.Reset()
-	if code := a.run([]string{"say", "-t", "msg=@tag"}); code != 0 {
+	if code := a.run([]string{"say", "-t", "msg", "@tag"}); code != 0 {
 		t.Fatalf("say @tag code = %d stderr=%q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "v0.1.8") {
 		t.Fatalf("say @tag got %q", stdout.String())
 	}
 	stdout.Reset()
-	if code := a.run([]string{"say", "-t", "msg=@ngkyann"}); code != 0 {
+	if code := a.run([]string{"say", "-t", "msg", "@ngkyann"}); code != 0 {
 		t.Fatalf("say @ngkyann code = %d stderr=%q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "@ngkyann") {
 		t.Fatalf("unknown @handle should stay literal, got %q", stdout.String())
 	}
 	stdout.Reset()
-	if code := a.run([]string{"say", "-t", "msg=STR(@tag)"}); code != 0 {
+	if code := a.run([]string{"say", "-t", "msg", "STR(@tag)"}); code != 0 {
 		t.Fatalf("say STR(@tag) code = %d stderr=%q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "@tag") {
 		t.Fatalf("STR(@tag) should stay literal, got %q", stdout.String())
 	}
 	stderr.Reset()
-	if code := a.run([]string{"say", "-t", "msg=REF(missing)"}); code != 2 || !strings.Contains(stderr.String(), "REF(missing)") {
+	if code := a.run([]string{"say", "-t", "msg", "REF(missing)"}); code != 2 || !strings.Contains(stderr.String(), "REF(missing)") {
 		t.Fatalf("REF(missing) should exit 2, got %d stderr=%q", code, stderr.String())
 	}
 
@@ -1757,7 +1765,7 @@ func TestShortcutReferences(t *testing.T) {
 	for _, args := range [][]string{
 		{"cycle-a", "-t"},
 		{"self-ref", "-t"},
-		{"say", "-t", "msg=REF(say)"},
+		{"say", "-t", "msg", "REF(say)"},
 	} {
 		stderr.Reset()
 		if code := a.run(args); code != 2 || !strings.Contains(stderr.String(), "vòng") {
@@ -1774,14 +1782,14 @@ func TestShortcutReferences(t *testing.T) {
 	// 7. Secret masking & _no_log propagation from referenced shortcuts.
 	stdout.Reset()
 	stderr.Reset()
-	if code := a.run([]string{"say", "-t", "msg=REF(sec-val)"}); code != 0 {
+	if code := a.run([]string{"say", "-t", "msg", "REF(sec-val)"}); code != 0 {
 		t.Fatalf("say REF(sec-val) code = %d stderr=%q", code, stderr.String())
 	}
 	if strings.Contains(stdout.String(), "super-secret-ref") || !strings.Contains(stdout.String(), "***") {
 		t.Fatalf("REF(sec-val) leaked secret: %q", stdout.String())
 	}
 	stdout.Reset()
-	if code := a.run([]string{"use-sec-holder", "-t", "--skip"}); code != 0 {
+	if code := a.run([]string{"use-sec-holder", "-t"}); code != 0 {
 		t.Fatalf("use-sec-holder code = %d stderr=%q", code, stderr.String())
 	}
 	if strings.Contains(stdout.String(), "inner-secret") || !strings.Contains(stdout.String(), "***") {
@@ -1803,7 +1811,7 @@ func TestShortcutReferences(t *testing.T) {
 	if code := a.run([]string{"init"}); code != 0 {
 		t.Fatalf("init failed: %d", code)
 	}
-	if code := a.run([]string{"-p", "add", "target=echo PRIVATE_TARGET"}); code != 0 {
+	if code := a.run([]string{"-p", "add", "target", "echo PRIVATE_TARGET"}); code != 0 {
 		t.Fatalf("-p add target failed: %d", code)
 	}
 	stdout.Reset()
@@ -1820,7 +1828,7 @@ func TestShortcutReferences(t *testing.T) {
 	if strings.TrimSpace(stdout.String()) != "echo PUBLIC_TARGET" {
 		t.Fatalf("-g scope must NOT resolve private target, got %q", stdout.String())
 	}
-	if code := a.run([]string{"add", "bad-other=echo {@secret_other}"}); code != 0 {
+	if code := a.run([]string{"add", "bad-other", "echo {@secret_other}"}); code != 0 {
 		t.Fatalf("add bad-other failed: %d", code)
 	}
 	stderr.Reset()
@@ -1880,7 +1888,7 @@ func TestReviewFixesV019(t *testing.T) {
 		t.Fatalf("PowerShell nested grouping ctx = %v, want ctxDoubleQuote", ctx)
 	}
 	// PowerShell 5.1 backtick-quote bug inside nested "$(...)" uses $([char]N).
-	psNested, _, err := a.expandDetailed(`Write-Output "$(Write-Output "{msg}")"`, map[string]string{"msg": `"; Write-Output PWNED; "`}, false, "powershell")
+	psNested, _, err := a.expandDetailed(`Write-Output "$(Write-Output "{msg}")"`, map[string]string{"msg": `"; Write-Output PWNED; "`}, "powershell")
 	if err != nil || !strings.Contains(psNested, "$([char]34)") {
 		t.Fatalf("PowerShell nested $(...) did not use $([char]34): %q err=%v", psNested, err)
 	}
@@ -1939,20 +1947,20 @@ func TestReviewFixesV019(t *testing.T) {
 		t.Fatalf("list --json references = %v, want [a1 a2]", entries[0].References)
 	}
 
-	// 7. completion suggests msg=@key and msg=REF(key).
+	// 7. completion suggests @key and REF(key) for value positions without '='.
 	stdout.Reset()
-	if code := a.run([]string{"__complete", "say", "msg=@t"}); code != 0 {
+	if code := a.run([]string{"__complete", "say", "msg", "@t"}); code != 0 {
 		t.Fatalf("__complete @t code = %d", code)
 	}
-	if strings.TrimSpace(stdout.String()) != "msg=@tag" {
-		t.Fatalf("__complete @t = %q, want msg=@tag", stdout.String())
+	if strings.TrimSpace(stdout.String()) != "@tag" {
+		t.Fatalf("__complete @t = %q, want @tag", stdout.String())
 	}
 	stdout.Reset()
-	if code := a.run([]string{"__complete", "say", "msg=REF(t"}); code != 0 {
+	if code := a.run([]string{"__complete", "say", "msg", "REF(t"}); code != 0 {
 		t.Fatalf("__complete REF(t code = %d", code)
 	}
-	if strings.TrimSpace(stdout.String()) != "msg=REF(tag)" {
-		t.Fatalf("__complete REF(t = %q, want msg=REF(tag)", stdout.String())
+	if strings.TrimSpace(stdout.String()) != "REF(tag)" {
+		t.Fatalf("__complete REF(t = %q, want REF(tag)", stdout.String())
 	}
 
 	// 8. saveDict preserves _no_log entries in a single read path.
@@ -1965,5 +1973,414 @@ func TestReviewFixesV019(t *testing.T) {
 	st, err := a.loadDictState(a.publicPath())
 	if err != nil || !st.noLog["x"] || st.items["x"] != "echo x2" {
 		t.Fatalf("saveDict lost _no_log or item: %+v err=%v", st, err)
+	}
+}
+
+func TestAlphaAgentFeedbackFixes(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+
+	// 1. Default placeholder {branch=main} auto-uses default without --skip; {?branch=main} prompts unless --skip.
+	if err := validatePlaceholders(`echo {?branch}`); err == nil {
+		t.Fatalf("expected error for {?branch} without default")
+	}
+	if err := os.WriteFile(a.publicPath(), []byte(`push = 'echo commit {msg} branch {branch=main}'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := a.run([]string{"push", "-t", "msg", "Release v2"}); code != 0 {
+		t.Fatalf("push -t without --skip failed: %d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "branch main") || !strings.Contains(stdout.String(), "Release v2") {
+		t.Fatalf("push -t did not auto-apply default: %q", stdout.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"push", "-t", "msg", "Hotfix", "branch", "release"}); code != 0 {
+		t.Fatalf("push -t override failed: %d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "branch release") {
+		t.Fatalf("push -t did not override default: %q", stdout.String())
+	}
+	// {?branch=main} prompts when omitted; pressing Enter applies default.
+	if err := os.WriteFile(a.publicPath(), []byte(`pushq = 'echo commit {msg} branch {?branch=main}'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.in = bufio.NewReader(strings.NewReader("\n"))
+	stdout.Reset()
+	stderr.Reset()
+	if code := a.run([]string{"pushq", "-t", "msg", "Release v2"}); code != 0 {
+		t.Fatalf("pushq -t interactive default failed: %d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "Enter input {?branch} [default: main]:") || !strings.Contains(stdout.String(), "branch main") {
+		t.Fatalf("pushq -t did not prompt with default: out=%q err=%q", stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"which", "--json", "pushq"}); code != 0 {
+		t.Fatalf("which --json pushq failed: %d", code)
+	}
+	if !strings.Contains(stdout.String(), `"prompt": true`) {
+		t.Fatalf("which --json pushq missing prompt=true:\n%s", stdout.String())
+	}
+	// Prompt secret default still masked in which --json and -t (Enter uses default).
+	if err := os.WriteFile(a.publicPath(), []byte(`tok = 'echo {?*secret=hidden-val}'`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.in = bufio.NewReader(strings.NewReader("\n"))
+	stdout.Reset()
+	if code := a.run([]string{"tok", "-t"}); code != 0 {
+		t.Fatalf("tok -t failed: %d", code)
+	}
+	if strings.Contains(stdout.String(), "hidden-val") || !strings.Contains(stdout.String(), "***") {
+		t.Fatalf("tok -t leaked secret: %q", stdout.String())
+	}
+
+	// 2. Flag-order hints for misplaced exec & global flags.
+	stderr.Reset()
+	if code := a.run([]string{"-t", "push"}); code != 2 || !strings.Contains(stderr.String(), "SAU tên shortcut") {
+		t.Fatalf("misplaced -t hint missing: code=%d stderr=%q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := a.run([]string{"push", "-p"}); code != 2 || !strings.Contains(stderr.String(), "TRƯỚC tên shortcut") {
+		t.Fatalf("misplaced -p hint missing: code=%d stderr=%q", code, stderr.String())
+	}
+
+	// 3. PowerShell 5.1 semicolon trap tip on add/set (non-blocking).
+	t.Setenv("SCLI_SHELL", "powershell")
+	stderr.Reset()
+	if code := a.run([]string{"add", "pschain", "git add -A; git commit -m {msg}; git push origin {branch=main}"}); code != 0 {
+		t.Fatalf("add pschain failed: %d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "$LASTEXITCODE") {
+		t.Fatalf("expected PowerShell semicolon tip on stderr, got %q", stderr.String())
+	}
+	stderr.Reset()
+	if code := a.run([]string{"add", "pssafe", "$ErrorActionPreference='Stop'; git add -A; git commit -m {msg}"}); code != 0 {
+		t.Fatalf("add pssafe failed: %d stderr=%q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "Gợi ý (PowerShell 5.1)") {
+		t.Fatalf("did not expect semicolon warning when $ErrorActionPreference is set: %q", stderr.String())
+	}
+	stderr.Reset()
+	if code := a.run([]string{"add", "pscmd", `cmd /c "git add -A && git commit -m {msg}"; echo ok`}); code != 0 {
+		t.Fatalf("add pscmd failed: %d stderr=%q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "Gợi ý (PowerShell 5.1)") {
+		t.Fatalf("did not expect semicolon warning when && is used: %q", stderr.String())
+	}
+}
+
+func TestNoEqualsMigrationAndTrimmedAliases(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+
+	// Old '=' CLI forms must exit 2 with migration hints.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "foo=echo hi"}, "không dùng dấu '='"},
+		{[]string{"set", "foo=echo hi"}, "không dùng dấu '='"},
+		{[]string{"rename", "a", "=", "b"}, "không dùng dấu '='"},
+		{[]string{"log", "-e", "PATH=out.txt"}, "PATH="},
+	} {
+		stderr.Reset()
+		if code := a.run(tc.args); code != 2 || !strings.Contains(stderr.String(), tc.want) {
+			t.Fatalf("%v: code=%d stderr=%q want substring %q", tc.args, code, stderr.String(), tc.want)
+		}
+	}
+
+	if code := a.run([]string{"add", "rawflag", "echo {!extra}"}); code != 0 {
+		t.Fatalf("add rawflag failed: %d stderr=%q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := a.run([]string{"rawflag", "extra=--flag"}); code != 2 || !strings.Contains(stderr.String(), "không dùng dấu '='") {
+		t.Fatalf("legacy param=value should fail with hint: code=%d stderr=%q", code, stderr.String())
+	}
+	// Values starting with '-' work cleanly as the second token of a pair.
+	stdout.Reset()
+	if code := a.run([]string{"rawflag", "-t", "extra", "-v --race"}); code != 0 || strings.TrimSpace(stdout.String()) != "echo -v --race" {
+		t.Fatalf("pair value starting with '-' failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	// Missing value in pair syntax fails clearly.
+	stderr.Reset()
+	if code := a.run([]string{"rawflag", "extra"}); code != 2 || !strings.Contains(stderr.String(), "Thiếu giá trị") {
+		t.Fatalf("missing pair value: code=%d stderr=%q", code, stderr.String())
+	}
+
+	// Trimmed aliases must be rejected.
+	for _, args := range [][]string{
+		{"--global", "list"},
+		{"log", "--n", "1"},
+		{"tutorial", "--advanced"},
+		{"tutorial", "--no-pause"},
+		{"rawflag", "--skip"},
+	} {
+		if code := a.run(args); code != 2 {
+			t.Fatalf("removed alias %v should fail with code 2, got %d", args, code)
+		}
+	}
+}
+
+func TestV020ShortAliasesFlagsSecAndNoSkip(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+
+	// ver outputs 0.2.0
+	if code := a.run([]string{"--nc", "ver"}); code != 0 || strings.TrimSpace(stdout.String()) != "scli 0.2.0" {
+		t.Fatalf("ver: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+
+	// add with --nl, list -j, wi -j, edit -l, rn, rm
+	if code := a.run([]string{"add", "--nl", "shorty", "echo {msg}"}); code != 0 {
+		t.Fatalf("add --nl: %d %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"--nc", "list", "-j"}); code != 0 || !strings.Contains(stdout.String(), `"no_log": true`) {
+		t.Fatalf("list -j: code=%d out=%q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"wi", "-j", "shorty"}); code != 0 || !strings.Contains(stdout.String(), `"key": "shorty"`) {
+		t.Fatalf("wi -j: code=%d out=%q", code, stdout.String())
+	}
+	if code := a.run([]string{"edit", "-l", "shorty"}); code != 0 {
+		t.Fatalf("edit -l: %d %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"shorty", "-t", "--nl", "msg", "SEC(my-hidden-val)"}); code != 0 {
+		t.Fatalf("shorty -t --nl SEC: %d %s", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "my-hidden-val") || !strings.Contains(stdout.String(), "***") {
+		t.Fatalf("SEC() leaked in -t: %q", stdout.String())
+	}
+	if code := a.run([]string{"rn", "shorty", "shorty2"}); code != 0 {
+		t.Fatalf("rn: %d %s", code, stderr.String())
+	}
+	if code := a.run([]string{"rm", "shorty2"}); code != 0 {
+		t.Fatalf("rm: %d %s", code, stderr.String())
+	}
+
+	// dt -j, cp pwsh, tt -x, log -j, help ver/rn/rm/wi/dt/cp/tt/in/up/un
+	stdout.Reset()
+	if code := a.run([]string{"dt", "-j"}); code != 0 || !strings.Contains(stdout.String(), `scli 0.2.0`) {
+		t.Fatalf("dt -j: code=%d out=%q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"cp", "pwsh"}); code != 0 || !strings.Contains(stdout.String(), "Register-ArgumentCompleter") {
+		t.Fatalf("cp pwsh: code=%d", code)
+	}
+	if code := a.run([]string{"tt", "-x"}); code != 0 {
+		t.Fatalf("tt -x: %d %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := a.run([]string{"log", "-j"}); code != 0 {
+		t.Fatalf("log -j: %d %s", code, stderr.String())
+	}
+	for _, alias := range []string{"ver", "rn", "rm", "wi", "dt", "cp", "tt", "in", "up", "un"} {
+		stdout.Reset()
+		if code := a.run([]string{"help", alias}); code != 0 || !strings.Contains(stdout.String(), "Cú pháp:") {
+			t.Fatalf("help %s: code=%d out=%q", alias, code, stdout.String())
+		}
+	}
+	// up -c parses flag cleanly (invalid extra flag still exits 2).
+	stderr.Reset()
+	if code := a.run([]string{"up", "-c", "--badflag"}); code != 2 {
+		t.Fatalf("up --badflag code=%d want 2", code)
+	}
+	// SEC() replaces SECRET(): old SECRET(x) stays literal now.
+	if val, sec, err := normalizeInputDetailed("SECRET(old)"); err != nil || sec || val != "SECRET(old)" {
+		t.Fatalf("SECRET() should no longer unwrap: val=%q sec=%v err=%v", val, sec, err)
+	}
+}
+
+func TestDoctorUpgradedDiagnosticsFixAndStrict(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+	t.Setenv("SCLI_SHELL", "powershell")
+	t.Setenv("SCLI_LOG_MAX_BYTES", "not-a-number")
+	t.Setenv("SCLI_LOG_MAX_BACKUPS", "-1")
+
+	pub := strings.Join([]string{
+		`hello = 'echo hi'`,
+		`badph = 'echo {?branch}'`,
+		`badcombo = 'echo {raw:secret:tok}'`,
+		`badref = 'echo {@helo}'`,
+		`cyca = '{@cycb}'`,
+		`cycb = '{@cyca}'`,
+		`oldsec = 'echo SECRET(legacy-secret-123)'`,
+		`hardsec = 'curl -H "Authorization: Bearer ghp_1234567890abcdefghijklmnop" https://example.com'`,
+		`pstrap = 'git add -A; git commit -m {msg}'`,
+		`emptycmd = '   '`,
+		`[_no_log]`,
+		`ghost = true`,
+		``,
+	}, "\n")
+	if err := os.WriteFile(a.publicPath(), []byte(pub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create stale log lock older than 5s.
+	lockPath := filepath.Join(filepath.Dir(a.publicPath()), "log.txt.lock")
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-30 * time.Second)
+	_ = os.Chtimes(lockPath, oldTime, oldTime)
+
+	if code := a.run([]string{"dt", "-j"}); code != 1 {
+		t.Fatalf("dt -j with errors code=%d want 1 stderr=%q", code, stderr.String())
+	}
+	raw := stdout.String()
+	// Verify all diagnostics surfaced and plaintext token value was NOT echoed.
+	for _, want := range []string{
+		"Env SCLI_LOG_MAX_BYTES",
+		"Env SCLI_LOG_MAX_BACKUPS",
+		"public:badph",
+		"public:badcombo",
+		"public:badref",
+		"hello", // typo suggestion for @helo
+		"cyca -> cycb -> cyca",
+		"public:oldsec",
+		"public:hardsec",
+		"public:pstrap",
+		"public:emptycmd",
+		"public:_no_log",
+		"Public log lock",
+		`"hint":`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("doctor JSON missing %q:\n%s", want, raw)
+		}
+	}
+	if strings.Contains(raw, "ghp_1234567890abcdefghijklmnop") {
+		t.Fatalf("doctor leaked hardcoded secret token in output:\n%s", raw)
+	}
+
+	// Verify --fix repairs orphan [_no_log] and stale lock without touching commands.
+	stdout.Reset()
+	_ = a.run([]string{"dt", "-f", "-j"})
+	if !strings.Contains(stdout.String(), `"fixed": true`) {
+		t.Fatalf("dt -f should report fixed=true:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("dt -f did not remove stale lock file")
+	}
+	st, _, err := loadDictStateLenient(a.publicPath())
+	if err != nil || st.noLog["ghost"] {
+		t.Fatalf("dt -f did not prune orphan _no_log key: %+v err=%v", st.noLog, err)
+	}
+
+	// Verify --strict returns 1 on warnings even with 0 errors.
+	if err := os.WriteFile(a.publicPath(), []byte("pstrap = 'git add -A; git commit -m {msg}'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := a.run([]string{"dt", "-s"}); code != 1 {
+		t.Fatalf("dt -s on warn-only dict code=%d want 1 out=%q", code, stdout.String())
+	}
+	// Verify clean --strict returns 0 when no warnings exist.
+	if runtime.GOOS == "windows" {
+		t.Setenv("SCLI_SHELL", filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
+		t.Setenv("SCLI_EDITOR", filepath.Join(os.Getenv("SystemRoot"), "System32", "notepad.exe"))
+	} else {
+		t.Setenv("SCLI_SHELL", "/bin/sh")
+		t.Setenv("SCLI_EDITOR", "/bin/sh")
+	}
+	t.Setenv("SCLI_LOG_MAX_BYTES", "")
+	t.Setenv("SCLI_LOG_MAX_BACKUPS", "")
+	t.Setenv("PATH", filepath.Dir(a.exe))
+	if err := os.WriteFile(a.publicPath(), []byte("ok = 'echo fine'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := a.run([]string{"dt", "-s"}); code != 0 {
+		t.Fatalf("dt -s on clean dict code=%d want 0 out=%q", code, stdout.String())
+	}
+}
+
+func TestFullAuditFixesAndDirectExecFastPath(t *testing.T) {
+	a, stdout, stderr := newCapturedApp(t, "")
+
+	// 1. add rejects stray single-token flag after key, allows multi-word value starting with '-'.
+	if code := a.run([]string{"add", "foo", "--badflag"}); code != 2 || !strings.Contains(stderr.String(), "Flag không hợp lệ") {
+		t.Fatalf("add foo --badflag: code=%d stderr=%q", code, stderr.String())
+	}
+	if code := a.run([]string{"add", "port", "--ip {p=1180}"}); code != 0 {
+		t.Fatalf("add port '--ip {p=1180}' should succeed: code=%d stderr=%q", code, stderr.String())
+	}
+	// add key=val extra gives crisp no-'=' migration hint.
+	stderr.Reset()
+	if code := a.run([]string{"add", "foo=echo", "hi"}); code != 2 || !strings.Contains(stderr.String(), "không dùng dấu '='") {
+		t.Fatalf("add foo=echo hi: code=%d stderr=%q", code, stderr.String())
+	}
+
+	// 2. edit emits PowerShell 5.1 semicolon trap tip.
+	t.Setenv("SCLI_SHELL", "powershell")
+	if code := a.run([]string{"add", "edtest", "echo start"}); code != 0 {
+		t.Fatalf("add edtest: %d", code)
+	}
+	a.in = bufio.NewReader(strings.NewReader("git add -A; git commit -m {msg}\n"))
+	stderr.Reset()
+	if code := a.run([]string{"edit", "edtest"}); code != 0 || !strings.Contains(stderr.String(), "$LASTEXITCODE") {
+		t.Fatalf("edit PS semicolon tip missing: code=%d stderr=%q", code, stderr.String())
+	}
+
+	// 3. doctor flags api_key=SECRET(abcdefgh) as suspected plaintext secret (since SECRET() was removed in 0.2.0).
+	if !hasSuspectedPlaintextSecret("curl api_key=SECRET(abcdefgh1234)") {
+		t.Fatalf("expected legacy SECRET(...) assignment to trigger suspected plaintext secret warning")
+	}
+	if hasSuspectedPlaintextSecret("curl api_key=SEC(abcdefgh1234)") {
+		t.Fatalf("active SEC(...) should not trigger suspected plaintext secret warning")
+	}
+
+	// 4. splitDirectExecArgs accepts strictly simple single commands and rejects shell syntax/metachars.
+	for _, tc := range []struct {
+		cmd  string
+		want []string
+	}{
+		{"git status -s", []string{"git", "status", "-s"}},
+		{`git commit -m "fix bug"`, []string{"git", "commit", "-m", "fix bug"}},
+		{`go test ./...`, []string{"go", "test", "./..."}},
+		{`git log --format=short`, []string{"git", "log", "--format=short"}},
+	} {
+		got, ok := splitDirectExecArgs(tc.cmd)
+		if !ok || strings.Join(got, "|") != strings.Join(tc.want, "|") {
+			t.Errorf("splitDirectExecArgs(%q) = %v, %v; want %v", tc.cmd, got, ok, tc.want)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		`git status && git diff`,
+		`git log | head -n 5`,
+		`echo hi > out.txt`,
+		`echo $HOME`,
+		`echo %OS%`,
+		`FOO=1 go test ./...`,
+		`git commit -m "it\"s"`,
+		`git commit -m 'it''s'`,
+		`git commit -m "it""s"`,
+		`git commit -m foo"bar"`,
+		`"git" status`,
+		"git status\nwhoami",
+		`echo {msg}`,
+	} {
+		if got, ok := splitDirectExecArgs(bad); ok {
+			t.Errorf("splitDirectExecArgs(%q) should reject, got %v", bad, got)
+		}
+	}
+	// Shell builtins must never bypass the shell.
+	if _, _, ok := resolveDirectExec("echo hello"); ok {
+		t.Fatalf("resolveDirectExec should reject builtin 'echo'")
+	}
+	if _, _, ok := resolveDirectExec("cd .."); ok {
+		t.Fatalf("resolveDirectExec should reject builtin 'cd'")
+	}
+
+	// 5. completion single-load helper works identically for @key and REF(key).
+	if code := a.run([]string{"add", "tag", "echo v0.2.0"}); code != 0 {
+		t.Fatalf("add tag: %d", code)
+	}
+	if code := a.run([]string{"add", "say", "echo {msg}"}); code != 0 {
+		t.Fatalf("add say: %d", code)
+	}
+	stdout.Reset()
+	if code := a.run([]string{"__complete", "say", "msg", "@t"}); code != 0 || strings.TrimSpace(stdout.String()) != "@tag" {
+		t.Fatalf("__complete single-load @t = %q (code=%d)", stdout.String(), code)
 	}
 }

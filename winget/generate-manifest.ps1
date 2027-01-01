@@ -19,7 +19,7 @@ if (-not $Version) {
 }
 $Version = $Version.Trim().TrimStart([char]0xFEFF) -replace '^v', ''
 if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
-    throw "Invalid version '$Version'. Expected semantic version such as 0.1.9 (no leading zeros)."
+    throw "Invalid version '$Version'. Expected semantic version such as 0.2.0 (no leading zeros)."
 }
 
 $RepoUrl = 'https://github.com/ngkyann/scli'

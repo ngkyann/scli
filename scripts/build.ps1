@@ -29,8 +29,8 @@ $Repository = $Repository.Trim() -replace '/+$', '' -replace '\.git$', ''
 New-Item -ItemType Directory -Force -Path dist | Out-Null
 Copy-Item -Force public.toml dist/
 
-go mod tidy
-if ($LASTEXITCODE -ne 0) { throw "go mod tidy failed: $LASTEXITCODE" }
+go mod verify
+if ($LASTEXITCODE -ne 0) { throw "go mod verify failed: $LASTEXITCODE" }
 
 go test ./...
 if ($LASTEXITCODE -ne 0) { throw "Tests failed: $LASTEXITCODE" }

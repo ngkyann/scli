@@ -5,14 +5,14 @@
 ## Cú pháp & phạm vi
 
 ```text
-scli [--public|--private] [--no-color] <lệnh> [flag] [tham số]
+scli [-g|-p] [--nc|--no-color] <lệnh> [flag] [tham số]
 ```
 
 | Cờ | Ý nghĩa |
 | --- | --- |
-| `-g`, `--public`, `--global` | Chỉ thao tác trên từ điển Public |
+| `-g`, `--public` | Chỉ thao tác trên từ điển Public |
 | `-p`, `--private` | Chỉ thao tác trên từ điển Private |
-| `--no-color` | Tắt màu ANSI (hoặc đặt biến `NO_COLOR`) |
+| `--nc`, `--no-color` | Tắt màu ANSI (hoặc đặt biến `NO_COLOR=1`) |
 
 Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi mới tới **Public**.
 
@@ -20,25 +20,25 @@ Mặc định khi chạy shortcut, SCLI tìm trong **Private** trước rồi m�
 
 ## Tất cả lệnh
 
-| Lệnh | Mô tả |
-| --- | --- |
-| `scli version` | Hiển thị phiên bản (`-V`, `--version`, hỗ trợ `--help`) |
-| `scli help [lệnh]` | Hướng dẫn tổng quan hoặc chi tiết từng lệnh (`-h`, `--help`) |
-| `scli init` | Tạo `.scli/private.toml` trong project hiện tại |
-| `scli add [--no-log] k=v` | Thêm shortcut mới (báo lỗi nếu key đã tồn tại; `--no-log` tắt ghi log) |
-| `scli set [-y] [--no-log\|--log] k=v` | Thêm hoặc ghi đè shortcut (`-y`/`--yes` bỏ xác nhận; bật/tắt log) |
-| `scli edit [--no-log\|--log] <key>` | Sửa lệnh tương tác hoặc bật/tắt logging cho shortcut |
-| `scli rename old = new` | Đổi tên shortcut (giữ nguyên trạng thái `_no_log`) |
-| `scli remove <key>` | Xóa shortcut |
-| `scli list [-v\|-e] [--json] [từ_khóa]` | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở file dict |
-| `scli which [--json] <key>` | Xem scope, file nguồn, lệnh gốc, logging, placeholder và override |
-| `scli log [-n N\|-c\|-e\|--json]` | Xem log (đọc cả bản xoay vòng), xóa, export (`-o FILE` hoặc `PATH=FILE`) hoặc xuất JSON |
-| `scli doctor [--json]` | Kiểm tra PATH, symlink hỏng, quyền `.scli`, shell, editor, TOML và log |
-| `scli completion <shell>` | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`, `pwsh`) |
-| `scli tutorial [flag]` | Thực hành trong môi trường ảo (`--basic`, `--advance`, `--all`/`-a`, `--auto`, `-i`/`--interactive`, `--exit`; chỉ cô lập dict/log, lệnh shell vẫn chạy trên máy thật) |
-| `scli install` | Thêm thư mục SCLI vào User `PATH` trên Windows |
-| `scli update [--check]` | Kiểm tra hoặc cập nhật từ GitHub Releases (SemVer + SHA256 + rollback Windows; bản WinGet/MSI nên dùng `winget upgrade`) |
-| `scli uninstall [-y] [-a]` | Gỡ binary, `public.toml`, `log.txt` (`-a`/`--all` xóa thêm `.scli/` cạnh binary, ở `cwd`, và thư mục cha gần nhất) |
+| Lệnh | Rút gọn | Mô tả |
+| --- | --- | --- |
+| `scli version` | `ver`, `-V` | Hiển thị phiên bản (`--version`, hỗ trợ `--help`) |
+| `scli help [lệnh]` | `-h`, `--help` | Hướng dẫn tổng quan hoặc chi tiết từng lệnh |
+| `scli init` | `init` | Tạo `.scli/private.toml` trong project hiện tại |
+| `scli add [--nl\|--no-log] <key> <cmd>` | `add` | Thêm shortcut mới (báo lỗi nếu trùng; `--nl` tắt ghi log) |
+| `scli set [-y] [--nl\|-l] <key> <cmd>` | `set` | Thêm hoặc ghi đè shortcut (`-y`/`--yes` bỏ xác nhận; `--nl`/`-l` bật tắt log) |
+| `scli edit [--nl\|-l] <key>` | `edit` | Sửa lệnh tương tác hoặc bật/tắt logging cho shortcut |
+| `scli rename <old> <new>` | `rn` | Đổi tên shortcut (giữ nguyên trạng thái `_no_log`) |
+| `scli remove <key>` | `rm` | Xóa shortcut |
+| `scli list [-v\|-e] [-j\|--json] [từ_khóa]` | `list` | Liệt kê, lọc theo từ khóa, xuất JSON hoặc mở file dict |
+| `scli which [-j\|--json] <key>` | `wi` | Xem scope, file nguồn, lệnh gốc, logging, placeholder và override |
+| `scli log [-n N\|-c\|-e [-o FILE]\|-j]` | `log` | Xem log (đọc cả bản xoay vòng), xóa, export (`-o`/`--output`) hoặc xuất JSON |
+| `scli doctor [-j\|-f\|-s]` | `dt` | Kiểm tra sâu (PATH, shell, env, placeholder, `{@ref}` lỗi/vòng, secret ghi cứng, `SECRET()` cũ, bẫy `;` PowerShell), gợi ý & tự sửa (`-f`/`--fix`, `-s`/`--strict`) |
+| `scli completion <shell>` | `cp` | In script Tab completion (`bash`, `zsh`, `fish`, `powershell`, `pwsh`) |
+| `scli tutorial [flag]` | `tt` | Thực hành trong môi trường ảo (`-b`/`--basic`, `--ad`/`--advance`, `-a`/`--all`, `--au`/`--auto`, `-i`/`--interactive`, `-x`/`--exit`) |
+| `scli install` | `in` | Thêm thư mục SCLI vào User `PATH` trên Windows |
+| `scli update [-c\|--check]` | `up` | Kiểm tra hoặc cập nhật từ GitHub Releases (SemVer + SHA256 + rollback Windows; bản WinGet/MSI dùng `winget upgrade`) |
+| `scli uninstall [-y] [-a]` | `un` | Gỡ binary, `public.toml`, `log.txt` (`-a`/`--all` xóa thêm `.scli/` cạnh binary, ở `cwd`, và thư mục cha gần nhất) |
 
 > Chạy `scli <key> --help` hoặc `scli help <key>` để xem lệnh gốc (đã che secret default) và danh sách placeholder của một shortcut cụ thể.
 
@@ -50,14 +50,16 @@ Từ `0.1.4`, SCLI tách bạch **dữ liệu** (mặc định, tự quote/escap
 
 | Cú pháp | Hành vi |
 | --- | --- |
-| `{name}` / `{name=value}` | **Dữ liệu (mặc định):** tự quote/escape cho POSIX (`bash`/`zsh`/`sh`), `fish`, PowerShell, CMD hoặc Nushell |
-| `{!name}` / `{raw:name}` | **Raw command:** chèn nguyên bản vào shell (chỉ dùng khi chủ đích truyền cờ/lệnh) |
-| `{*name}` / `{secret:name}` | **Nhạy cảm:** quote theo shell, nhập ẩn trên TTY, tự ẩn `***` trong log, `-s`, `-t`, `--help`, `which`, `list -v`/`--json` và thông báo lỗi |
-| `{!*name}` / `{*!name}` | **Raw + Nhạy cảm:** chèn nguyên bản khi chạy và ẩn `***` ở mọi đầu ra |
+| `{name}` | **Dữ liệu bắt buộc:** tự quote/escape cho POSIX (`bash`/`zsh`/`sh`), `fish`, PowerShell, CMD hoặc Nushell (hỏi nếu chưa truyền) |
+| `{name=value}` | **Dữ liệu có mặc định (tự động):** tự dùng `value` khi không truyền |
+| `{?name=value}` | **Mặc định có hỏi:** hỏi xác nhận với `[default: value]` khi không truyền (nhấn Enter để dùng `value`; kết hợp được với `!`/`*`, bắt buộc có `=value`) |
+| `{!name}` / `{raw:name}` | **Raw command:** chèn nguyên bản vào shell (word prefix chỉ hỗ trợ chế độ đơn) |
+| `{*name}` / `{secret:name}` | **Nhạy cảm:** quote theo shell, nhập ẩn trên TTY, tự ẩn `***` ở mọi đầu ra (word prefix chỉ hỗ trợ chế độ đơn) |
+| `{!*name}` / `{*!name}` | **Raw + Nhạy cảm:** chèn nguyên bản khi chạy và ẩn `***` ở mọi đầu ra (kết hợp bằng kí hiệu; đã bỏ `raw:secret:`/`secret:raw:`) |
 | `${ENV_VAR}` | Biến môi trường của shell, được giữ nguyên để shell tự mở rộng |
 | `NUM(1180)` | Ép kiểu số (hỗ trợ `12,9` → `12.9`; từ chối `NaN`, `Inf`, `_`) |
 | `STR(text)` | Giữ nguyên chuỗi bên trong |
-| `SECRET(value)` | Giữ nguyên chuỗi khi chạy và ép ẩn thành `***` trong log / `-t` |
+| `SEC(value)` | Giữ nguyên chuỗi khi chạy và ép ẩn thành `***` trong log / `-t` *(đổi tên từ `SECRET()` ở `0.2.0`)* |
 | `{@key}` / `{ref:key}` | **Tham chiếu shortcut khác** (tối đa độ sâu 16, chống tham chiếu vòng, kế thừa `_no_log` & che secret). Chỉ tra cứu trong **private hiện tại** hoặc **public** (với `-g` chỉ `public`); không cho phép trỏ `.scli/` ở thư mục khác |
 | `REF(key)` / `@key` | Dùng khi **nhập giá trị placeholder** (hoặc prompt): `REF(key)` luôn báo lỗi nếu thiếu key; `@key` tự tra cứu nếu key tồn tại, ngược lại giữ nguyên literal (vd `@ngkyann`) |
 
@@ -68,9 +70,8 @@ Từ `0.1.4`, SCLI tách bạch **dữ liệu** (mặc định, tự quote/escap
 | Flag | Hành vi |
 | --- | --- |
 | `-s`, `--show` | Chỉ in lệnh gốc (đã che secret default), không chạy và không ghi log |
-| `-t`, `--test` | Thay placeholder theo shell hiện tại và in lệnh hoàn chỉnh (ẩn secret thành `***`), không chạy (kết hợp được với `--skip`) |
-| `--skip` | Không hỏi tương tác, dùng giá trị mặc định cho placeholder |
-| `--no-log` | Chạy bình thường nhưng không ghi lịch sử vào `log.txt` |
+| `-t`, `--test` | Thay placeholder theo shell hiện tại và in lệnh hoàn chỉnh (ẩn secret thành `***`), không chạy |
+| `--nl`, `--no-log` | Chạy bình thường nhưng không ghi lịch sử vào `log.txt` |
 
 ---
 
@@ -79,34 +80,33 @@ Từ `0.1.4`, SCLI tách bạch **dữ liệu** (mặc định, tự quote/escap
 ```sh
 # Private shortcut theo project (override public nếu trùng key)
 scli init
-scli -p add deploy='./scripts/deploy.sh prod'
+scli -p add deploy './scripts/deploy.sh prod'
 scli deploy          # chạy private
 scli -g deploy       # ép chạy public
 
 # Chèn raw flag & dùng bí mật an toàn
-scli add gotest='go test {!flags}'
-scli gotest flags='-v -run TestFoo'
+scli add gotest 'go test {!flags}'
+scli gotest flags '-v -run TestFoo'
 
-scli add --no-log login='curl -H "Authorization: Bearer {*token}" https://api.example.com'
-scli edit --log login     # bật lại logging (secret vẫn bị che thành ***)
+scli add --nl login 'curl -H "Authorization: Bearer {*token}" https://api.example.com'
+scli edit -l login        # bật lại logging (secret vẫn bị che thành ***)
 
 # Xem và xuất log
 scli log -n 20
-scli log -n 10 --json
+scli log -n 10 -j
 scli log -e -o ./scli-log.txt
-scli log -e PATH=./scli-log.txt
 scli log -c
 
 # Xuất JSON cho script / CI
-scli list --json
-scli which --json login
-scli doctor --json
+scli list -j
+scli wi -j login
+scli dt -j
 
 # Tutorial
-scli tutorial --basic
-scli tutorial --advance
-scli tutorial -a --auto
-scli tutorial --exit
+scli tt -b
+scli tt --ad
+scli tt -a --au
+scli tt -x
 ```
 
 ---
